@@ -35,6 +35,11 @@ public:
     // processor's setStateInformation.
     static void migrateState (juce::ValueTree& state);
 
+    // Stored on the state root so future releases can migrate old sessions.
+    // Version 2 = 1.0 parameter set (Threshold in dB, no legacy Sync).
+    static constexpr const char* stateVersionProperty = "pdStateVersion";
+    static constexpr int currentStateVersion = 2;
+
 private:
     struct FactoryPreset
     {

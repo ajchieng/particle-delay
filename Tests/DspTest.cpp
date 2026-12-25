@@ -14,7 +14,6 @@
 #include <vector>
 
 #include "../Source/PluginProcessor.h"
-#include "../Source/DSP/DelayBuffer.h"
 #include "../Source/DSP/TransientDetector.h"
 #include "../Source/DSP/ParticleSystem.h"
 #include "../Source/DSP/EchoEvent.h"
@@ -163,30 +162,6 @@ int main()
             check (processor.apvts.getRawParameterValue ("BYPASS")->load() >= 0.5f,
                    "bypass button updates the processor parameter");
         }
-    }
-
-    std::printf ("DelayBuffer:\n");
-    {
-        DelayBuffer db;
-        db.prepare (sr, 2, 2200.0f);
-
-        // Write a known ramp, then read back a whole-sample delay.
-        const int n = 1000;
-        for (int i = 0; i < n; ++i)
-        {
-            const float v = (float) i;
-            db.writeFrame (v, -v);
-        }
-        // 10 samples back from the last write (i==999) is sample 989.
-        const float delayMs = 10.0f / (float) sr * 1000.0f;
-        const float l = db.readSample (0, delayMs);
-        const float r = db.readSample (1, delayMs);
-        check (std::abs (l - 989.0f) < 0.01f, "reads back the expected past sample (L)");
-        check (std::abs (r + 989.0f) < 0.01f, "reads back the expected past sample (R)");
-
-        // Out-of-range delay is clamped, never crashes.
-        const float clamped = db.readSample (0, 999999.0f);
-        check (std::isfinite (clamped), "over-range delay is clamped and finite");
     }
 
     std::printf ("DelaySync:\n");
@@ -345,6 +320,37 @@ int main()
                 ++quietHits;
         }
         check (quietHits == 0, "quiet signal below threshold never fires");
+
+        // Drum hits over a sustained -12 dB bed: a plain threshold crossing never
+        // re-arms here, the relative detector must catch every hit.
+        det.reset();
+        const int hitSpacing = (int) (sr * 0.25);
+        int bedHits = 0;
+        for (int i = 0; i < (int) (sr * 2.0); ++i)
+        {
+            const float bed = 0.25f * (float) std::sin (2.0 * juce::MathConstants<double>::pi * 110.0 * i / sr);
+            const int sinceHit = i % hitSpacing;
+            const float hit = 0.7f * std::exp (-(float) sinceHit / (float) (sr * 0.03))
+                              * (float) std::sin (2.0 * juce::MathConstants<double>::pi * 180.0 * sinceHit / sr);
+            const float s = bed + (sinceHit == 0 ? 0.0f : hit);
+            if (det.processSample (s, s, juce::Decibels::decibelsToGain (-16.5f)))
+                ++bedHits;
+        }
+        check (bedHits == 8, "relative detector fires on each of 8 hits over a sustained -12 dB bed");
+        if (bedHits != 8)
+            std::printf ("    (got %d hits)\n", bedHits);
+
+        // A loud sustained pad (slow attack, constant level) fires at most once.
+        det.reset();
+        int padHits = 0;
+        for (int i = 0; i < (int) (sr * 3.0); ++i)
+        {
+            const float swell = juce::jmin (1.0f, (float) i / (float) (sr * 0.4));
+            const float s = 0.6f * swell * (float) std::sin (2.0 * juce::MathConstants<double>::pi * 220.0 * i / sr);
+            if (det.processSample (s, -s, juce::Decibels::decibelsToGain (-30.0f)))
+                ++padHits;
+        }
+        check (padHits <= 1, "a sustained pad does not re-trigger the detector");
     }
 
     std::printf ("ParticleSystem:\n");
@@ -563,27 +569,65 @@ int main()
     std::printf ("Parameter compatibility:\n");
     {
         ParticleDelayAudioProcessor processor;
+        check (processor.apvts.getParameter ("SYNC") == nullptr,
+               "legacy Sync parameter is removed from the 1.0 parameter set");
+        check (processor.apvts.getRawParameterValue ("TIMING_MODE") != nullptr
+                   && processor.apvts.getRawParameterValue ("TIMING_DIV") != nullptr,
+               "timing mode parameters are available for new sessions and automation");
+        check (processor.getBypassParameter() == processor.apvts.getParameter ("BYPASS"),
+               "host bypass maps to the BYPASS parameter");
+
+        // Build a pre-1.0 session: no version stamp, linear Threshold, a SYNC
+        // entry, and no GRAVITY entry at all.
         auto legacyState = processor.apvts.copyState();
-        legacyState.removeProperty ("GRAVITY", nullptr);
+        legacyState.removeProperty (PresetManager::stateVersionProperty, nullptr);
+        legacyState.getChildWithProperty ("id", "THRESHOLD").setProperty ("value", 0.1f, nullptr);
+        legacyState.removeChild (legacyState.getChildWithProperty ("id", "GRAVITY"), nullptr);
+        juce::ValueTree sync ("PARAM");
+        sync.setProperty ("id", "SYNC", nullptr);
+        sync.setProperty ("value", 6.0f, nullptr);
+        legacyState.appendChild (sync, nullptr);
 
         juce::MemoryBlock legacyData;
         if (auto xml = legacyState.createXml())
             juce::AudioProcessor::copyXmlToBinary (*xml, legacyData);
 
-        processor.apvts.getRawParameterValue ("GRAVITY")->store (4.0f);
-        processor.setStateInformation (legacyData.getData(),
-                                       (int) legacyData.getSize());
+        processor.apvts.getParameter ("GRAVITY")->setValueNotifyingHost (
+            processor.apvts.getParameterRange ("GRAVITY").convertTo0to1 (4.0f));
+        processor.setStateInformation (legacyData.getData(), (int) legacyData.getSize());
 
-        check (processor.apvts.getRawParameterValue ("SYNC") != nullptr,
-               "legacy Sync remains registered for old sessions and automation");
-        check (processor.apvts.getRawParameterValue ("TIMING_MODE") != nullptr
-                   && processor.apvts.getRawParameterValue ("TIMING_DIV") != nullptr,
-               "timing mode parameters are available for new sessions and automation");
-        check (processor.apvts.getRawParameterValue ("TIMING_MODE")->load() < 0.5f,
-               "Timing Mode defaults to Free for old-session compatibility");
+        check (std::abs (processor.apvts.getRawParameterValue ("THRESHOLD")->load() + 20.0f) < 0.05f,
+               "legacy linear Threshold 0.1 migrates to -20 dB");
         check (std::abs (processor.apvts.getRawParameterValue ("GRAVITY")->load()
                         - ParticleSystem::defaultGravityMultiplier) < 0.0001f,
-               "states without Gravity load at the 1.0x default");
+               "states without Gravity load at the 1.0x default, not the previous value");
+        check (! processor.apvts.state.getChildWithProperty ("id", "SYNC").isValid(),
+               "legacy Sync entry is dropped on load");
+        check ((int) processor.apvts.state.getProperty (PresetManager::stateVersionProperty) == PresetManager::currentStateVersion,
+               "loaded state is stamped with the current version");
+
+        // A current-version state round-trips without re-migrating Threshold.
+        processor.apvts.getParameter ("THRESHOLD")->setValueNotifyingHost (
+            processor.apvts.getParameterRange ("THRESHOLD").convertTo0to1 (-30.0f));
+        juce::MemoryBlock current;
+        processor.getStateInformation (current);
+        processor.apvts.getParameter ("THRESHOLD")->setValueNotifyingHost (1.0f);
+        processor.setStateInformation (current.getData(), (int) current.getSize());
+        check (std::abs (processor.apvts.getRawParameterValue ("THRESHOLD")->load() + 30.0f) < 0.05f,
+               "current-version Threshold round-trips unchanged");
+
+        auto* threshold = processor.apvts.getParameter ("THRESHOLD");
+        check (threshold->getCurrentValueAsText().endsWith ("dB"), "Threshold displays in dB");
+
+        auto* decay = processor.apvts.getParameter ("DECAY");
+        decay->setValueNotifyingHost (decay->convertTo0to1 (0.995f));
+        const auto decayText = decay->getCurrentValueAsText();
+        const float parsed = decay->convertFrom0to1 (decay->getValueForText (decayText));
+        check (decayText.endsWith (" s") || decayText.endsWith (" ms"), "Decay displays a time");
+        check (std::abs (parsed - 0.995f) < 0.0005f, "Decay time text parses back to the same value");
+        check (std::abs (decay->convertFrom0to1 (decay->getValueForText ("0.99")) - 0.99f) < 0.0005f,
+               "Decay still accepts a raw factor typed in");
+        std::printf ("    (Decay 0.995 shows as \"%s\")\n", decayText.toRawUTF8());
     }
 
     std::printf ("Processor high-rate stress:\n");
@@ -600,13 +644,9 @@ int main()
 
         processor.apvts.getRawParameterValue ("MIX")->store (1.0f);
         processor.apvts.getRawParameterValue ("PARTICLES")->store (32.0f);
-        check (processor.apvts.getRawParameterValue ("SYNC") != nullptr
-                   && processor.apvts.getRawParameterValue ("GRAVITY") != nullptr,
-               "legacy Sync and persisted Gravity parameters are both available");
         check (processor.apvts.getRawParameterValue ("TIMING_MODE") != nullptr
                    && processor.apvts.getRawParameterValue ("TIMING_DIV") != nullptr,
                "timing mode parameters are available during processor rendering");
-        processor.apvts.getRawParameterValue ("SYNC")->store (6.0f);
         processor.apvts.getRawParameterValue ("GRAVITY")->store (
             ParticleSystem::maximumGravityMultiplier);
         processor.apvts.getRawParameterValue ("BOUNCE")->store (0.99f);
@@ -616,7 +656,7 @@ int main()
         processor.apvts.getRawParameterValue ("SMOOTHNESS")->store (0.5f);
         processor.apvts.getRawParameterValue ("DELAY_MIN_MS")->store (1.0f);
         processor.apvts.getRawParameterValue ("DELAY_MAX_MS")->store (20000.0f);
-        processor.apvts.getRawParameterValue ("THRESHOLD")->store (0.1f);
+        processor.apvts.getRawParameterValue ("THRESHOLD")->store (-20.0f);
 
         juce::AudioBuffer<float> buffer (2, blockSize);
         juce::MidiBuffer midi;
@@ -727,6 +767,7 @@ int main()
             wf.setLowPass (lp);
             wf.setDiffuse (diffuse, 0.6f);
             wf.setWidth (width);
+            wf.snapToTargets();
         };
 
         // 1) Width = 0 collapses the wet bus to mono regardless of filtering.
@@ -937,6 +978,12 @@ int main()
         processor.apvts.getParameter ("BYPASS")->setValueNotifyingHost (1.0f);
 
         juce::AudioBuffer<float> buffer (2, block);
+        juce::MidiBuffer settleMidi;
+        for (int b = 0; b < 16; ++b)   // let the bypass crossfade finish
+        {
+            buffer.clear();
+            processor.processBlock (buffer, settleMidi);
+        }
         for (int i = 0; i < block; ++i)
         {
             buffer.setSample (0, i, std::sin ((float) i * 0.11f) * 0.5f);
@@ -958,6 +1005,113 @@ int main()
 
         check (unchanged, "bypass leaves the input buffer unchanged");
         check (processor.getInputLevel() > 0.2f, "bypass still updates the input meter");
+    }
+
+    std::printf ("Bypass crossfade:\n");
+    {
+        constexpr int block = 64;
+        ParticleDelayAudioProcessor processor;
+        processor.setPlayConfigDetails (2, 2, sr, block);
+        processor.prepareToPlay (sr, block);
+        processor.apvts.getParameter ("MIX")->setValueNotifyingHost (1.0f);
+        processor.apvts.getParameter ("THRESHOLD")->setValueNotifyingHost (0.0f);
+
+        // Steady tone so the dry/processed difference is large and constant.
+        juce::AudioBuffer<float> buffer (2, block);
+        juce::MidiBuffer midi;
+        float last = 0.0f;
+        float maxStep = 0.0f;
+        int phase = 0;
+        for (int b = 0; b < 200; ++b)
+        {
+            if (b == 60)  processor.apvts.getParameter ("BYPASS")->setValueNotifyingHost (1.0f);
+            if (b == 120) processor.apvts.getParameter ("BYPASS")->setValueNotifyingHost (0.0f);
+
+            for (int i = 0; i < block; ++i, ++phase)
+            {
+                const float s = 0.5f * std::sin ((float) phase * 0.01f);   // ~76 Hz
+                buffer.setSample (0, i, s);
+                buffer.setSample (1, i, s);
+            }
+            processor.processBlock (buffer, midi);
+            for (int i = 0; i < block; ++i)
+            {
+                const float y = buffer.getSample (0, i);
+                if (b > 0 || i > 0)
+                    maxStep = juce::jmax (maxStep, std::abs (y - last));
+                last = y;
+            }
+        }
+        // The 76 Hz input itself moves at most ~0.005 per sample; a hard switch
+        // between dry (0.5 amplitude) and fully wet would jump far more.
+        check (maxStep < 0.05f, "toggling bypass crossfades without a sample jump");
+        std::printf ("    (largest per-sample step %.4f)\n", maxStep);
+    }
+
+    std::printf ("Mono to stereo:\n");
+    {
+        ParticleDelayAudioProcessor processor;
+        juce::AudioProcessor::BusesLayout monoToStereo;
+        monoToStereo.inputBuses.add (juce::AudioChannelSet::mono());
+        monoToStereo.outputBuses.add (juce::AudioChannelSet::stereo());
+        check (processor.checkBusesLayoutSupported (monoToStereo), "mono-in / stereo-out layout is supported");
+
+        juce::AudioProcessor::BusesLayout stereoToMono;
+        stereoToMono.inputBuses.add (juce::AudioChannelSet::stereo());
+        stereoToMono.outputBuses.add (juce::AudioChannelSet::mono());
+        check (! processor.checkBusesLayoutSupported (stereoToMono), "stereo-in / mono-out stays unsupported");
+
+        constexpr int block = 128;
+        processor.setBusesLayout (monoToStereo);
+        processor.apvts.getParameter ("MIX")->setValueNotifyingHost (0.0f);   // dry only
+        processor.prepareToPlay (sr, block);
+        check (processor.getTotalNumInputChannels() == 1 && processor.getTotalNumOutputChannels() == 2,
+               "processor accepts the mono-to-stereo bus layout");
+
+        juce::AudioBuffer<float> buffer (2, block);
+        juce::MidiBuffer midi;
+        for (int b = 0; b < 4; ++b)
+        {
+            for (int i = 0; i < block; ++i)
+            {
+                buffer.setSample (0, i, 0.3f);
+                buffer.setSample (1, i, 123.0f);   // garbage the host may leave
+            }
+            processor.processBlock (buffer, midi);
+        }
+        check (std::abs (buffer.getSample (1, block - 1) - 0.3f) < 0.01f
+                   && std::abs (buffer.getSample (0, block - 1) - 0.3f) < 0.01f,
+               "mono input feeds both output channels, ignoring stale channel-2 data");
+        std::printf ("    (out L %.3f, R %.3f)\n", buffer.getSample (0, block - 1), buffer.getSample (1, block - 1));
+    }
+
+    std::printf ("SPACE automation smoothing:\n");
+    {
+        // Step the low-pass from 20 kHz to 500 Hz mid-signal: the output must not
+        // jump, it glides.
+        WetFinisher wf;
+        wf.prepare (sr);
+        wf.setLowPass (20000.0f);
+        wf.setDiffuse (0.0f, 0.5f);
+        wf.snapToTargets();
+
+        float last = 0.0f, maxStep = 0.0f;
+        for (int i = 0; i < 4800; ++i)
+        {
+            if (i == 2400)
+            {
+                wf.setLowPass (500.0f);
+                wf.setWidth (0.0f);
+                wf.setDiffuse (1.0f, 1.0f);
+            }
+            float a = 0.5f * std::sin ((float) i * 0.02f), b = 0.5f * std::cos ((float) i * 0.02f);
+            wf.process (a, b);
+            if (i > 0)
+                maxStep = juce::jmax (maxStep, std::abs (a - last));
+            last = a;
+        }
+        check (maxStep < 0.03f, "stepping low-pass, width and diffuse glides without a discontinuity");
+        std::printf ("    (largest per-sample step %.4f)\n", maxStep);
     }
 
     std::printf ("Presets:\n");

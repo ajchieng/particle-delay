@@ -25,17 +25,23 @@ void WetFinisher::prepare (double newSampleRate)
         const float decorrel = ch == 1 ? rightDecorrelation : 1.0f;
         for (int s = 0; s < numAllpass; ++s)
         {
-            const int capacity = (int) std::ceil (
-                baseDelaysMs[(size_t) s] * decorrel * 0.001f * (float) sampleRate) + 2;
-            diffuser[ch][s].prepareTo (capacity);
+            baseDelaySamples[ch][s] = baseDelaysMs[(size_t) s] * decorrel * 0.001f * (float) sampleRate;
+            diffuser[ch][s].prepareTo ((int) std::ceil (baseDelaySamples[ch][s]) + 4);
         }
     }
+
+    highPassHz.reset (sampleRate, rampSeconds);
+    lowPassHz.reset (sampleRate, rampSeconds);
+    diffuseAmount.reset (sampleRate, rampSeconds);
+    sizeScale.reset (sampleRate, 0.08);   // slower: gliding delay lengths bend pitch
+    width.reset (sampleRate, rampSeconds);
 
     // Neutral defaults; the processor pushes real values every block.
     setHighPass (20.0f);
     setLowPass (20000.0f);
     setDiffuse (0.0f, 0.5f);
     setWidth (1.0f);
+    snapToTargets();
 
     reset();
 }
@@ -51,42 +57,67 @@ void WetFinisher::reset()
     }
 }
 
+void WetFinisher::snapToTargets()
+{
+    highPassHz.setCurrentAndTargetValue (highPassHz.getTargetValue());
+    lowPassHz.setCurrentAndTargetValue (lowPassHz.getTargetValue());
+    diffuseAmount.setCurrentAndTargetValue (diffuseAmount.getTargetValue());
+    sizeScale.setCurrentAndTargetValue (sizeScale.getTargetValue());
+    width.setCurrentAndTargetValue (width.getTargetValue());
+    updateFilterCoefficients();
+}
+
 void WetFinisher::setHighPass (float hz)
 {
-    highPassG = onePoleG ((double) hz, sampleRate);
+    highPassHz.setTargetValue (juce::jlimit (1.0f, 22000.0f, hz));
 }
 
 void WetFinisher::setLowPass (float hz)
 {
-    lowPassG = onePoleG ((double) hz, sampleRate);
+    lowPassHz.setTargetValue (juce::jlimit (1.0f, 22000.0f, hz));
 }
 
 void WetFinisher::setDiffuse (float amount, float size)
 {
-    diffuseAmount = juce::jlimit (0.0f, 1.0f, amount);
-
-    const float scale = minSizeScale
-        + (1.0f - minSizeScale) * juce::jlimit (0.0f, 1.0f, size);
-
-    for (int ch = 0; ch < 2; ++ch)
-    {
-        const float decorrel = ch == 1 ? rightDecorrelation : 1.0f;
-        for (int s = 0; s < numAllpass; ++s)
-        {
-            const int len = (int) std::round (
-                baseDelaysMs[(size_t) s] * decorrel * scale * 0.001f * (float) sampleRate);
-            diffuser[ch][s].setLength (juce::jmax (1, len));
-        }
-    }
+    diffuseAmount.setTargetValue (juce::jlimit (0.0f, 1.0f, amount));
+    sizeScale.setTargetValue (minSizeScale
+                              + (1.0f - minSizeScale) * juce::jlimit (0.0f, 1.0f, size));
 }
 
 void WetFinisher::setWidth (float w)
 {
-    width = juce::jlimit (0.0f, 2.0f, w);
+    width.setTargetValue (juce::jlimit (0.0f, 2.0f, w));
+}
+
+void WetFinisher::updateFilterCoefficients()
+{
+    highPassG = onePoleG ((double) highPassHz.getCurrentValue(), sampleRate);
+    lowPassG  = onePoleG ((double) lowPassHz.getCurrentValue(), sampleRate);
 }
 
 void WetFinisher::process (float& left, float& right)
 {
+    // Advance the cutoff glides; recompute the (tan) coefficients sparsely.
+    if (highPassHz.isSmoothing() || lowPassHz.isSmoothing())
+    {
+        highPassHz.getNextValue();
+        lowPassHz.getNextValue();
+        if (--coefficientCountdown <= 0)
+        {
+            coefficientCountdown = coefficientInterval;
+            updateFilterCoefficients();
+        }
+    }
+    else if (coefficientCountdown > 0)
+    {
+        // The glide just finished: land exactly on the target coefficients.
+        coefficientCountdown = 0;
+        updateFilterCoefficients();
+    }
+
+    const float amount = diffuseAmount.getNextValue();
+    const float scale  = sizeScale.getNextValue();
+
     float ch[2] = { left, right };
 
     for (int c = 0; c < 2; ++c)
@@ -98,20 +129,22 @@ void WetFinisher::process (float& left, float& right)
         x  = lowPass[c].lowpass (x, lowPassG);
 
         // Series all-pass diffuser, crossfaded against the dry filtered signal.
-        if (diffuseAmount > 0.0f)
+        // Kept running while the amount ramps down so fading it out is smooth.
+        if (amount > 0.0f || diffuseAmount.isSmoothing())
         {
             float wet = x;
             for (int s = 0; s < numAllpass; ++s)
-                wet = diffuser[c][s].process (wet, allpassG);
-            x += diffuseAmount * (wet - x);
+                wet = diffuser[c][s].process (wet, baseDelaySamples[c][s] * scale, allpassG);
+            x += amount * (wet - x);
         }
 
         ch[c] = x;
     }
 
     // Stereo width via mid/side.
+    const float w    = width.getNextValue();
     const float mid  = 0.5f * (ch[0] + ch[1]);
-    const float side = 0.5f * (ch[0] - ch[1]) * width;
+    const float side = 0.5f * (ch[0] - ch[1]) * w;
     left  = mid + side;
     right = mid - side;
 }

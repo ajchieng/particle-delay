@@ -67,6 +67,20 @@ public:
     static constexpr float defaultGravityMultiplier = 1.0f;
     static constexpr double neutralFallSeconds = 0.25;
 
+    // Decay is a per-tick energy multiplier. For display, convert it to the time
+    // (seconds) for a particle's energy to halve from decay alone, and back.
+    static float decayHalfLifeSeconds (float decay, double controlRateHz) noexcept
+    {
+        decay = juce::jlimit (0.5f, 0.999999f, decay);
+        return (float) (std::log (0.5) / std::log ((double) decay) / controlRateHz);
+    }
+
+    static float decayForHalfLifeSeconds (float seconds, double controlRateHz) noexcept
+    {
+        const double ticks = juce::jmax (1.0, (double) seconds * controlRateHz);
+        return (float) std::exp (std::log (0.5) / ticks);
+    }
+
     // Per-tick gravity that makes a rest-drop from spawnHeight reach the floor in
     // exactly 'fallSeconds'. Discrete Euler: displacement after n ticks =
     // g*n(n+1)/2.

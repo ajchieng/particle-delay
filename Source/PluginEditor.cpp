@@ -12,7 +12,7 @@ namespace
         { "BOUNCE",        "Bounce",         "Energy and speed a particle keeps after each floor hit." },
         { "SCATTER",       "Scatter",        "Stereo spread and release-time variation of the burst." },
         { "DECAY",         "Decay",          "How quickly particle energy (and echo level) fades." },
-        { "THRESHOLD",     "Threshold",      "Input level needed to trigger a hit. Watch the meter below." },
+        { "THRESHOLD",     "Threshold",      "Minimum level (dB) a hit must reach to launch particles. Watch the meter below." },
         { "CAPTURE_MAX_MS","Capture",        "Maximum stereo audio captured per hit (80-500 ms)." },
         { "SMOOTHNESS",    "Smoothness",     "Attack and release fades applied to each replayed hit." },
         { "DELAY_MIN_MS",  "Delay Min",      "Start of the audible bounce window. Sync to tempo with the button." },
@@ -247,10 +247,10 @@ void MeterView::paint (juce::Graphics& g)
     g.setColour (ParticlePalette::panelFill.darker (0.4f));
     g.fillRoundedRectangle (r, 2.0f);
 
-    // Map both the input level and the Threshold through the parameter's own
-    // (skewed) range so the bar edge meets the marker exactly at trigger point.
+    // Map both the input level (converted to dBFS) and the Threshold through the
+    // parameter's own range so the bar edge meets the marker exactly at trigger point.
     const auto range = proc.apvts.getParameterRange ("THRESHOLD");
-    const float rawLevel  = proc.getInputLevel();
+    const float rawLevel  = juce::Decibels::gainToDecibels (proc.getInputLevel(), range.start - 1.0f);
     const float rawThresh = proc.apvts.getRawParameterValue ("THRESHOLD")->load();
 
     const float levelPos  = range.convertTo0to1 (juce::jlimit (range.start, range.end, rawLevel));

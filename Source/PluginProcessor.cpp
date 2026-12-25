@@ -6,12 +6,6 @@
 
 namespace
 {
-    // Keep the original Sync choices and default intact so old sessions and
-    // host automation mappings remain loadable. The parameter is no longer read.
-    const std::array<const char*, 7> kLegacySyncChoices {{
-        "1/4", "1/4T", "1/8D", "1/8", "1/8T", "1/16", "1/16T"
-    }};
-    constexpr int kDefaultSyncIndex = 3;
     constexpr int kDefaultTimingDivisionIndex = 9; // 1/4
 
     const std::array<const char*, 3> kTimingModeChoices {{
@@ -31,6 +25,8 @@ ParticleDelayAudioProcessor::ParticleDelayAudioProcessor()
                           .withOutput ("Output", juce::AudioChannelSet::stereo(), true)),
       apvts (*this, nullptr, "PARAMETERS", createParameterLayout())
 {
+    apvts.state.setProperty (PresetManager::stateVersionProperty,
+                             PresetManager::currentStateVersion, nullptr);
 }
 
 ParticleDelayAudioProcessor::~ParticleDelayAudioProcessor() = default;
@@ -49,7 +45,6 @@ ParticleDelayAudioProcessor::createParameterLayout()
         return v >= 1000.0f ? String (v / 1000.0f, 1) + " kHz"
                             : String (roundToInt (v)) + " Hz";
     };
-    auto dec1 = [] (float v, int) { return String (v, 1); };
 
     layout.add (std::make_unique<AudioParameterFloat> (
         ParameterID { "MIX", 1 }, "Mix",
@@ -58,15 +53,6 @@ ParticleDelayAudioProcessor::createParameterLayout()
 
     layout.add (std::make_unique<AudioParameterInt> (
         ParameterID { "PARTICLES", 1 }, "Particles", 1, 32, 8));
-
-    {
-        StringArray syncChoices;
-        for (const auto* choice : kLegacySyncChoices)
-            syncChoices.add (choice);
-
-        layout.add (std::make_unique<AudioParameterChoice> (
-            ParameterID { "SYNC", 1 }, "Sync", syncChoices, kDefaultSyncIndex));
-    }
 
     {
         NormalisableRange<float> r (ParticleSystem::minimumGravityMultiplier,
@@ -109,8 +95,23 @@ ParticleDelayAudioProcessor::createParameterLayout()
         r.setSkewForCentre (0.995f);    // useful resolution close to 1.0
         layout.add (std::make_unique<AudioParameterFloat> (
             ParameterID { "DECAY", 1 }, "Decay", r, 0.995f,
-            AudioParameterFloatAttributes().withStringFromValueFunction (
-                [] (float v, int) { return String (v, 3); }))); // 0.90-0.9999: 2dp is too coarse
+            AudioParameterFloatAttributes()
+                .withStringFromValueFunction ([] (float v, int)
+                {
+                    // Show the energy half-life rather than the raw per-tick factor.
+                    const float s = ParticleSystem::decayHalfLifeSeconds (v, controlRateHz);
+                    return s < 1.0f ? String (roundToInt (s * 1000.0f)) + " ms"
+                                    : String (s, s < 10.0f ? 2 : 1) + " s";
+                })
+                .withValueFromStringFunction ([] (const String& text)
+                {
+                    const float n = text.retainCharacters ("0123456789.").getFloatValue();
+                    const bool isMs = text.containsIgnoreCase ("ms");
+                    const bool hasUnit = isMs || text.containsIgnoreCase ("s");
+                    if (! hasUnit && n >= 0.9f && n < 1.0f)
+                        return n; // a raw per-tick decay factor such as 0.995
+                    return ParticleSystem::decayForHalfLifeSeconds (isMs ? n * 0.001f : n, controlRateHz);
+                })));
     }
 
     {
@@ -155,13 +156,14 @@ ParticleDelayAudioProcessor::createParameterLayout()
         ParameterID { "DELAY_MAX_DIV", 1 }, "Delay Max Division",
         DelaySync::labels(), 10)); // 1/2
 
-    {
-        NormalisableRange<float> r (0.001f, 1.0f);
-        r.setSkewForCentre (0.1f);
-        layout.add (std::make_unique<AudioParameterFloat> (
-            ParameterID { "THRESHOLD", 1 }, "Threshold", r, 0.15f,
-            AudioParameterFloatAttributes().withStringFromValueFunction (dec1)));
-    }
+    // Threshold is the absolute level floor (dBFS) an onset must clear. Pre-1.0
+    // states stored a linear gain (0.001..1); PresetManager::migrateState converts.
+    layout.add (std::make_unique<AudioParameterFloat> (
+        ParameterID { "THRESHOLD", 1 }, "Threshold",
+        NormalisableRange<float> (minThresholdDb, 0.0f), defaultThresholdDb,
+        AudioParameterFloatAttributes()
+            .withLabel ("dB")
+            .withStringFromValueFunction ([] (float v, int) { return String (v, 1) + " dB"; })));
 
     layout.add (std::make_unique<AudioParameterFloat> (
         ParameterID { "OUTPUT", 1 }, "Output",
@@ -246,12 +248,27 @@ void ParticleDelayAudioProcessor::prepareToPlay (double sampleRate, int samplesP
     overlapGainSmoothed.reset (currentSampleRate, 0.015);
     overlapGainSmoothed.setCurrentAndTargetValue (1.0f);
 
+    // 1 = processing, 0 = bypassed. Starts settled at the current state.
+    bypassFade.reset (currentSampleRate, 0.02);
+    bypassFade.setCurrentAndTargetValue (
+        apvts.getRawParameterValue ("BYPASS")->load() >= 0.5f ? 0.0f : 1.0f);
+    engineCleared = bypassFade.getTargetValue() < 0.5f;
+
+    pushWetFinisherParameters();
+    wetFinisher.snapToTargets();
+
     inputLevelEnv = 0.0f;
     inputLevel.store (0.0f, std::memory_order_relaxed);
 }
 
 void ParticleDelayAudioProcessor::releaseResources()
 {
+    clearEngine();
+}
+
+void ParticleDelayAudioProcessor::clearEngine()
+{
+    // Allocation-free: everything here only resets pre-reserved storage.
     capturedHits.reset();
     wetLimiter.reset();
     wetFinisher.reset();
@@ -259,6 +276,16 @@ void ParticleDelayAudioProcessor::releaseResources()
     particleSystem.reset();
     activeVoiceCount = 0;
     echoEvents.clear();
+    overlapGainSmoothed.setCurrentAndTargetValue (1.0f);
+}
+
+void ParticleDelayAudioProcessor::pushWetFinisherParameters()
+{
+    wetFinisher.setHighPass (apvts.getRawParameterValue ("WET_HP")->load());
+    wetFinisher.setLowPass  (apvts.getRawParameterValue ("WET_LP")->load());
+    wetFinisher.setDiffuse  (apvts.getRawParameterValue ("DIFFUSE")->load(),
+                             apvts.getRawParameterValue ("DIFFUSE_SIZE")->load());
+    wetFinisher.setWidth    (apvts.getRawParameterValue ("WET_WIDTH")->load());
 }
 
 bool ParticleDelayAudioProcessor::isBusesLayoutSupported (const BusesLayout& layouts) const
@@ -270,7 +297,10 @@ bool ParticleDelayAudioProcessor::isBusesLayoutSupported (const BusesLayout& lay
         && mainOut != juce::AudioChannelSet::stereo())
         return false;
 
-    return mainIn == mainOut;
+    // Mono -> stereo is allowed: the echoes are panned across the stereo field.
+    return mainIn == mainOut
+        || (mainIn == juce::AudioChannelSet::mono()
+            && mainOut == juce::AudioChannelSet::stereo());
 }
 
 //==============================================================================
@@ -341,23 +371,47 @@ void ParticleDelayAudioProcessor::processBlock (juce::AudioBuffer<float>& buffer
 {
     juce::ScopedNoDenormals noDenormals;
 
-    const int numSamples  = buffer.getNumSamples();
-    const int numChannels = buffer.getNumChannels();
+    const int numSamples        = buffer.getNumSamples();
+    const int numInputChannels  = getTotalNumInputChannels();
+    const int numOutputChannels = getTotalNumOutputChannels();
+    const bool stereoIn  = numInputChannels > 1 && buffer.getNumChannels() > 1;
+    const bool stereoOut = numOutputChannels > 1 && buffer.getNumChannels() > 1;
 
-    if (apvts.getRawParameterValue ("BYPASS")->load() >= 0.5f)
+    // Mono -> stereo: the second output channel arrives uninitialised.
+    for (int ch = numInputChannels; ch < buffer.getNumChannels(); ++ch)
+        buffer.clear (ch, 0, numSamples);
+
+    // Per-sample decay for the input meter (~300 ms release).
+    const float meterRelease = std::exp (-1.0f / (0.3f * (float) currentSampleRate));
+
+    bypassFade.setTargetValue (apvts.getRawParameterValue ("BYPASS")->load() >= 0.5f ? 0.0f : 1.0f);
+
+    // Fully bypassed: pass the dry signal (meter still runs). Stale echoes are
+    // dropped once so un-bypassing doesn't resume an old tail.
+    if (! bypassFade.isSmoothing() && bypassFade.getTargetValue() < 0.5f)
     {
-        const float meterRelease = std::exp (-1.0f / (0.3f * (float) currentSampleRate));
+        if (! engineCleared)
+        {
+            clearEngine();
+            engineCleared = true;
+        }
+
         for (int sample = 0; sample < numSamples; ++sample)
         {
             const float inL = finiteOrZero (buffer.getSample (0, sample));
-            const float inR = numChannels > 1 ? finiteOrZero (buffer.getSample (1, sample)) : inL;
+            const float inR = stereoIn ? finiteOrZero (buffer.getSample (1, sample)) : inL;
             const float inPeak = juce::jmax (std::abs (inL), std::abs (inR));
             inputLevelEnv = inPeak > inputLevelEnv ? inPeak : inputLevelEnv * meterRelease;
         }
 
+        if (stereoOut && ! stereoIn)
+            buffer.copyFrom (1, 0, buffer, 0, 0, numSamples);
+
         inputLevel.store (inputLevelEnv, std::memory_order_relaxed);
         return;
     }
+
+    engineCleared = false;
 
     // Read parameters once per block (smoothed ones are ramped per sample).
     const float particleCount = apvts.getRawParameterValue ("PARTICLES")->load();
@@ -369,15 +423,12 @@ void ParticleDelayAudioProcessor::processBlock (juce::AudioBuffer<float>& buffer
     const int timingDivision  = (int) apvts.getRawParameterValue ("TIMING_DIV")->load();
     const float captureMaxMs  = apvts.getRawParameterValue ("CAPTURE_MAX_MS")->load();
     const float smoothness    = apvts.getRawParameterValue ("SMOOTHNESS")->load();
-    const float threshold     = apvts.getRawParameterValue ("THRESHOLD")->load();
+    const float threshold     = juce::Decibels::decibelsToGain (
+        apvts.getRawParameterValue ("THRESHOLD")->load(), minThresholdDb - 1.0f);
     const float feedback      = apvts.getRawParameterValue ("FEEDBACK")->load();
 
-    // SPACE wet-finishing stage (set once per block; transparent at defaults).
-    wetFinisher.setHighPass (apvts.getRawParameterValue ("WET_HP")->load());
-    wetFinisher.setLowPass  (apvts.getRawParameterValue ("WET_LP")->load());
-    wetFinisher.setDiffuse  (apvts.getRawParameterValue ("DIFFUSE")->load(),
-                             apvts.getRawParameterValue ("DIFFUSE_SIZE")->load());
-    wetFinisher.setWidth    (apvts.getRawParameterValue ("WET_WIDTH")->load());
+    // SPACE wet-finishing targets (WetFinisher ramps to them internally).
+    pushWetFinisherParameters();
 
     mixSmoothed.setTargetValue (apvts.getRawParameterValue ("MIX")->load());
     outputSmoothed.setTargetValue (
@@ -406,13 +457,10 @@ void ParticleDelayAudioProcessor::processBlock (juce::AudioBuffer<float>& buffer
         timingMode, timingDivision, gravityAmount, bpm, controlRateHz,
         ParticleSystem::spawnHeight);
 
-    // Per-sample decay for the input meter (~300 ms release).
-    const float meterRelease = std::exp (-1.0f / (0.3f * (float) currentSampleRate));
-
     for (int sample = 0; sample < numSamples; ++sample)
     {
         const float inL = finiteOrZero (buffer.getSample (0, sample));
-        const float inR = numChannels > 1
+        const float inR = stereoIn
             ? finiteOrZero (buffer.getSample (1, sample))
             : inL;
 
@@ -518,19 +566,20 @@ void ParticleDelayAudioProcessor::processBlock (juce::AudioBuffer<float>& buffer
 
         const float mix     = mixSmoothed.getNextValue();
         const float outGain = outputSmoothed.getNextValue();
+        const float active  = bypassFade.getNextValue();   // 1 = on, 0 = bypassed
 
-        if (numChannels > 1)
+        if (stereoOut)
         {
             const float outL = (inL * (1.0f - mix) + wetL * mix) * outGain;
             const float outR = (inR * (1.0f - mix) + wetR * mix) * outGain;
-            buffer.setSample (0, sample, finiteOrZero (outL));
-            buffer.setSample (1, sample, finiteOrZero (outR));
+            buffer.setSample (0, sample, finiteOrZero (inL + active * (outL - inL)));
+            buffer.setSample (1, sample, finiteOrZero (inR + active * (outR - inR)));
         }
         else
         {
             const float wetMono = 0.5f * (wetL + wetR);
             const float output = (inL * (1.0f - mix) + wetMono * mix) * outGain;
-            buffer.setSample (0, sample, finiteOrZero (output));
+            buffer.setSample (0, sample, finiteOrZero (inL + active * (output - inL)));
         }
     }
 

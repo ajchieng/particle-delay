@@ -30,12 +30,12 @@ every control and how the parameters interact.
 | Timing Division | note values | 1/4 | Note value for Tempo and Hybrid timing |
 | Bounce    | 10–99 %        | 72 %     | Velocity/energy kept after a floor hit |
 | Scatter   | 0–100 %        | 50 %     | Randomness of launch positions/velocities |
-| Decay     | 0.90–0.9999    | 0.995    | Per-tick energy decay (how long particles live) |
+| Decay     | 26 ms–28 s     | 553 ms   | Particle energy half-life (how long particles live) |
 | Capture Length | 80–500 ms | 250 ms | Maximum captured body of each detected hit |
 | Smoothness | 0–100 % | 50 % | Replay attack/release fade length |
 | Delay Min | 1–20000 ms / sync | 60 ms | Start of the audible bounce window |
 | Delay Max | 1–20000 ms / sync | 6000 ms | End of the audible bounce window |
-| Threshold | 0.001–1.0      | 0.15     | Input level needed to spawn particles |
+| Threshold | -60–0 dB       | -16.5 dB | Minimum hit level needed to spawn particles |
 | Output    | -24–+12 dB     | 0 dB     | Output gain |
 
 The editor shows a live view of the particle box so you can watch the echoes
@@ -43,8 +43,10 @@ being scattered.
 
 ## How it works
 
-- **TransientDetector** — a peak follower with a 50 ms cooldown reports note
-  onsets so one drum hit spawns particles once, not every sample.
+- **TransientDetector** — a fast peak envelope is compared with a slow
+  running-level envelope; an onset fires when the fast one jumps ~6 dB above the
+  running level and clears Threshold, with a 50 ms cooldown. Hits are detected
+  over sustained beds, and one drum hit spawns particles once.
 - **ParticleSystem** — advances particle physics at a fixed **250 Hz control
   rate** (independent of the host sample rate). The timing mode determines the
   first fall time; bounce/scatter/decay shape later motion. Floor contacts emit

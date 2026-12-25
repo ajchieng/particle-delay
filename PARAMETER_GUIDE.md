@@ -14,12 +14,12 @@ launches particles, and every floor bounce creates an echo of that hit.
 | Timing Division | note values | 1/4 | Note value for Tempo and Hybrid timing |
 | Bounce | 10-99% | 72% | How strongly particles rebound |
 | Scatter | 0-100% | 50% | Stereo spread and release-time variation |
-| Decay | 0.90-0.9999 | 0.995 | How quickly particle energy fades |
+| Decay | 26 ms-28 s half-life | 553 ms | How quickly particle energy fades |
 | Capture Length | 80-500 ms | 250 ms | Maximum captured body of each hit |
 | Smoothness | 0-100% | 50% | Replay attack and release fades |
 | Delay Min | 1-20000 ms or synced | 60 ms | Start of the audible bounce window |
 | Delay Max | 1-20000 ms or synced | 6000 ms | End of the audible bounce window |
-| Threshold | 0.001-1.0 | 0.15 | Input level required to detect a hit |
+| Threshold | -60 to 0 dB | -16.5 dB | Minimum level a hit must reach to trigger |
 | Output | -24 to +12 dB | 0 dB | Final plugin output level |
 | Feedback | 0-100% | 0% | Extends echo-train life beyond Bounce/Decay |
 | High Pass | 20-2000 Hz | 20 Hz | Removes lows from the wet signal |
@@ -132,8 +132,10 @@ energy controls echo gain.
 - **Lower values:** Echoes become quiet quickly.
 - **Higher values:** Echoes remain audible for longer.
 
-This control is intentionally close to `1.0`; small adjustments can make a large
-difference to the tail. If the effect is too dense, lower Decay before reducing
+The read-out is the energy **half-life**: how long a particle's energy takes to
+halve from decay alone (bounces and the lifetime cap shorten real tails
+further). You can type either a time (`800 ms`, `2 s`) or the raw per-tick
+factor (`0.995`). If the effect is too dense, lower Decay before reducing
 Particles.
 
 ## Capture Length
@@ -205,17 +207,19 @@ lower value as the window start and the higher value as the window end.
 
 ## Threshold
 
-Sets how loud the incoming audio must be before it launches particles.
+Sets the minimum level (dBFS) a hit must reach before it launches particles.
 
 - **Lower values:** Detect quieter details and trigger more often.
 - **Higher values:** Ignore quieter material and respond only to stronger hits.
 
-The value is a linear amplitude, not decibels. For example, `0.15` means an
-input peak of roughly 15% of full scale. Threshold does not change echo volume;
-it only controls when a burst is triggered.
+Detection is **relative**: a hit has to jump about 6 dB above the material's
+running level *and* clear Threshold. That means hits are still caught over a
+sustained bed (compressed loops, pads under drums), while slow swells and held
+notes don't trigger on their own. Threshold does not change echo volume; it only
+controls when a burst is triggered.
 
-If the plugin triggers continuously on background sound, raise Threshold. If it
-misses intended drum hits or notes, lower Threshold.
+If the plugin triggers on quiet background detail, raise Threshold. If it misses
+intended drum hits or notes, lower Threshold.
 
 ## Output
 

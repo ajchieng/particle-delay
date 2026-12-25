@@ -46,6 +46,13 @@ public:
     juce::AudioProcessorEditor* createEditor() override;
     bool hasEditor() const override { return true; }
 
+    // Host bypass drives the same BYPASS parameter as the editor button, so it
+    // gets the click-free crossfade in processBlock.
+    juce::AudioProcessorParameter* getBypassParameter() const override
+    {
+        return apvts.getParameter ("BYPASS");
+    }
+
     //==========================================================================
     const juce::String getName() const override { return JucePlugin_Name; }
     bool acceptsMidi() const override  { return false; }
@@ -90,6 +97,10 @@ public:
         return particleSystem.getSnapshot (dest, maxOut);
     }
 
+    // Threshold parameter range (dBFS).
+    static constexpr float minThresholdDb     = -60.0f;
+    static constexpr float defaultThresholdDb = -16.5f;   // ~0.15 linear
+
     // Latest input peak (0..1), for the editor's threshold meter. Lock-free.
     float getInputLevel() const noexcept
     {
@@ -129,6 +140,8 @@ private:
     };
 
     void triggerReplay (const EchoEvent& e, float smoothness);
+    void clearEngine();
+    void pushWetFinisherParameters();
     void retireSource (uint64_t sourceId);
     void removeReplayVoice (int index);
 
@@ -152,6 +165,10 @@ private:
     // Slews the wet overlap-normalisation gain so the level doesn't jump when a
     // replay voice starts or ends.
     juce::SmoothedValue<float> overlapGainSmoothed;
+
+    // Click-free bypass crossfade (1 = processing, 0 = dry).
+    juce::SmoothedValue<float> bypassFade;
+    bool engineCleared = false;
 
     // Decaying input peak published for the editor's threshold meter.
     std::atomic<float> inputLevel { 0.0f };

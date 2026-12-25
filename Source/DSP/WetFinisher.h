@@ -16,6 +16,10 @@
 //
 // Allocation-free once prepared: the diffuser's all-pass ring buffers are sized
 // for the longest delay (Size = 1) in prepare() and only indexed thereafter.
+//
+// The setters only set targets. Cutoffs glide (in log-frequency), width and
+// diffuse amount ramp, and Size glides the all-pass delay lengths with a
+// fractional read, so automation never zippers or clicks.
 class WetFinisher
 {
 public:
@@ -36,7 +40,12 @@ public:
     // 0 = mono, 1 = unchanged, 2 = doubled stereo width (M/S side gain).
     void setWidth (float w);
 
+    // Jump straight to the current targets (after prepare, before playback).
+    void snapToTargets();
+
     void process (float& left, float& right);
+
+    static constexpr double rampSeconds = 0.03;
 
 private:
     static constexpr int numAllpass = 4;
@@ -57,54 +66,65 @@ private:
     };
 
     // Schroeder all-pass: H(z) = (-g + z^-D) / (1 - g z^-D). Used in series to
-    // smear transients into a diffuse tail.
+    // smear transients into a diffuse tail. D is fractional (linear-interpolated
+    // read) so Size changes glide instead of jumping the delay length.
     struct Allpass
     {
         std::vector<float> buffer;
-        int length = 1;
-        int index  = 0;
+        int writeIndex = 0;
 
         void prepareTo (int capacity)
         {
-            buffer.assign ((size_t) juce::jmax (1, capacity), 0.0f);
-            length = (int) buffer.size();
-            index  = 0;
+            buffer.assign ((size_t) juce::jmax (4, capacity), 0.0f);
+            writeIndex = 0;
         }
         void reset()
         {
             std::fill (buffer.begin(), buffer.end(), 0.0f);
-            index = 0;
+            writeIndex = 0;
         }
-        void setLength (int n)
+        float process (float x, float delaySamples, float g) noexcept
         {
-            length = juce::jlimit (1, (int) buffer.size(), n);
-            if (index >= length)
-                index = 0;
-        }
-        float process (float x, float g) noexcept
-        {
-            const float vDelayed = buffer[(size_t) index];
+            const int size = (int) buffer.size();
+            const float d = juce::jlimit (1.0f, (float) (size - 2), delaySamples);
+            float readPos = (float) writeIndex - d;
+            if (readPos < 0.0f)
+                readPos += (float) size;
+            const int i0 = (int) readPos;
+            const int i1 = i0 + 1 < size ? i0 + 1 : 0;
+            const float frac = readPos - (float) i0;
+            const float vDelayed = buffer[(size_t) i0] + frac * (buffer[(size_t) i1] - buffer[(size_t) i0]);
+
             const float v = x + g * vDelayed;
             const float y = -g * v + vDelayed;
-            buffer[(size_t) index] = v;
-            if (++index >= length)
-                index = 0;
+            buffer[(size_t) writeIndex] = v;
+            if (++writeIndex >= size)
+                writeIndex = 0;
             return y;
         }
     };
 
+    void updateFilterCoefficients();
+
     double sampleRate = 44100.0;
 
-    // Precomputed G = g/(1+g) where g = tan(pi*fc/fs), one per filter.
+    // Cutoff targets glide multiplicatively; G = g/(1+g) where g = tan(pi*fc/fs)
+    // is recomputed every coefficientInterval samples while gliding.
+    juce::SmoothedValue<float, juce::ValueSmoothingTypes::Multiplicative> highPassHz { 20.0f };
+    juce::SmoothedValue<float, juce::ValueSmoothingTypes::Multiplicative> lowPassHz  { 20000.0f };
     float highPassG = 0.0f;
     float lowPassG  = 1.0f;
+    int coefficientCountdown = 0;
+    static constexpr int coefficientInterval = 16;
     OnePoleTPT highPass[2];
     OnePoleTPT lowPass[2];
 
     Allpass diffuser[2][numAllpass];
-    float diffuseAmount = 0.0f;
+    juce::SmoothedValue<float> diffuseAmount { 0.0f };
+    juce::SmoothedValue<float> sizeScale     { 0.6f };
+    float baseDelaySamples[2][numAllpass] {};   // delay at Size = 1, per channel
 
-    float width = 1.0f;
+    juce::SmoothedValue<float> width { 1.0f };
 
     // Base all-pass delays (ms). The right channel is stretched a little for
     // stereo decorrelation; Size scales both between minSizeScale and 1.0.

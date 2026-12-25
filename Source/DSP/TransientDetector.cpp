@@ -1,14 +1,22 @@
 #include "TransientDetector.h"
 
+namespace
+{
+    float onePoleCoefficient (double seconds, double sampleRate)
+    {
+        return (float) std::exp (-1.0 / (seconds * sampleRate));
+    }
+}
+
 void TransientDetector::prepare (double newSampleRate)
 {
     sampleRate = std::isfinite (newSampleRate) && newSampleRate > 0.0
         ? newSampleRate
         : 44100.0;
 
-    // ~120 ms release on the peak follower: the envelope snaps up on a hit and
-    // decays back below the threshold so the next hit reads as a fresh rising edge.
-    release = (float) std::exp (-1.0 / (0.120 * sampleRate));
+    fastRelease = onePoleCoefficient (0.010, sampleRate);
+    slowAttack  = onePoleCoefficient (0.025, sampleRate);
+    slowRelease = onePoleCoefficient (0.250, sampleRate);
 
     // 50 ms minimum spacing between spawns.
     cooldownLength = (int) (0.050 * sampleRate);
@@ -18,8 +26,9 @@ void TransientDetector::prepare (double newSampleRate)
 
 void TransientDetector::reset()
 {
-    envelope        = 0.0f;
-    previousEnv     = 0.0f;
+    fastEnv         = 0.0f;
+    slowEnv         = 0.0f;
+    armed           = true;
     cooldownSamples = 0;
 }
 
@@ -27,20 +36,32 @@ bool TransientDetector::processSample (float left, float right, float threshold)
 {
     const float mono = 0.5f * (std::abs (left) + std::abs (right));
 
-    // Peak follower: instant attack, exponential release.
-    previousEnv = envelope;
-    envelope    = juce::jmax (mono, envelope * release);
+    // Fast peak follower: instant attack, short release.
+    fastEnv = juce::jmax (mono, fastEnv * fastRelease);
+
+    // Slow follower of the fast envelope: the material's running level. It
+    // still holds the *previous* level on the onset sample, which is what the
+    // fast envelope is compared against.
+    const float slowBefore = slowEnv;
+    const float coeff = fastEnv > slowEnv ? slowAttack : slowRelease;
+    slowEnv = fastEnv + coeff * (slowEnv - fastEnv);
 
     if (cooldownSamples > 0)
-    {
         --cooldownSamples;
+
+    if (! armed)
+    {
+        if (fastEnv < slowEnv * rearmRatio)
+            armed = true;
         return false;
     }
 
-    const bool crossedUp = (envelope > threshold) && (previousEnv <= threshold);
+    const bool aboveFloor = fastEnv > threshold;
+    const bool rising     = fastEnv > slowBefore * riseRatio;
 
-    if (crossedUp)
+    if (aboveFloor && rising && cooldownSamples == 0)
     {
+        armed = false;
         cooldownSamples = cooldownLength;
         return true;
     }
