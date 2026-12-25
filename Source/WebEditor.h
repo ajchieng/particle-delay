@@ -75,6 +75,9 @@ private:
     int activeCompareSlot = 0;
 
     std::array<ParticleSystem::ParticleSnapshot, ParticleSystem::maxParticles> dots {};
+    // Set once the page has called getState(): before that, window.__JUCE__ may not
+    // exist yet and emitted events fail (and assert in Debug).
+    bool pageReady = false;
     int lastCount = -1;
     float lastLevelDb = -100.0f;
     float lastWindowMin = -1.0f, lastWindowMax = -1.0f;

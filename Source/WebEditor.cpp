@@ -73,7 +73,8 @@ WebEditor::WebEditor (ParticleDelayAudioProcessor& p)
         const auto id = param->getParameterID();
         auto attachment = std::make_unique<juce::ParameterAttachment> (*param, [this, param] (float)
         {
-            browser.emitEventIfBrowserIsVisible ("param", paramAsVar (*param));
+            if (pageReady)
+                browser.emitEventIfBrowserIsVisible ("param", paramAsVar (*param));
         });
 
         paramById[id] = param;
@@ -142,7 +143,7 @@ juce::WebBrowserComponent::Options WebEditor::makeOptions()
         return juce::var();
     });
 
-    add ("getState", [this] (const Args&) { return stateAsVar(); });
+    add ("getState", [this] (const Args&) { pageReady = true; return stateAsVar(); });
 
     add ("beginGesture", [this] (const Args& a)
     {
@@ -260,6 +261,9 @@ std::optional<juce::WebBrowserComponent::Resource> WebEditor::getResource (const
 //==============================================================================
 void WebEditor::timerCallback()
 {
+    if (! pageReady)
+        return;
+
     const int count = proc.getParticleSnapshot (dots.data(), (int) dots.size());
     const float levelDb = juce::Decibels::gainToDecibels (proc.getInputLevel(), -100.0f);
     const float windowMin = proc.getEffectiveDelayMinMs();
