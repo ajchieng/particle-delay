@@ -1,6 +1,8 @@
 /* Particle Delay — "Lab notebook" editor.
    White paper, black ink, one blue. Blue always means "this is what you hear":
-   the echo window, bounces inside it, and input that clears the threshold. */
+   the echo window, bounces inside it, and input that clears the threshold.
+   In dark appearance the page inverts (dark paper, light ink, a lighter blue);
+   every colour comes from the variables below, and field.js reads them too. */
 
 @font-face {
   font-family: "Geist Mono";
@@ -9,16 +11,42 @@
 }
 
 :root {
+  color-scheme: light dark;
   --paper: #ffffff;
   --ink: #111111;
+  --ink-soft: #333333;   /* body copy and values, a step under ink */
   --muted: #555555;
+  --quiet: #6b6b6b;
   --faint: #8a8a8a;
   --rule: #dddddd;
   --grid: #eeeeee;
+  --meter: #c8c8c8;
+  --hover: #f2f2f2;
+  --shadow: rgba(0, 0, 0, 0.08);
+  --overlay: rgba(255, 255, 255, 0.97);
   --blue: #1f3bd1;
   --blue-wash: rgba(31, 59, 209, 0.12);
   --sans: "IBM Plex Sans", -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif;
   --mono: "IBM Plex Mono", "Geist Mono", ui-monospace, Menlo, Consolas, monospace;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --paper: #141414;
+    --ink: #ebebeb;
+    --ink-soft: #cccccc;
+    --muted: #a3a3a3;
+    --quiet: #8f8f8f;
+    --faint: #737373;
+    --rule: #333333;
+    --grid: #1f1f1f;
+    --meter: #454545;
+    --hover: #242424;
+    --shadow: rgba(0, 0, 0, 0.5);
+    --overlay: rgba(20, 20, 20, 0.97);
+    --blue: #7b93ff;
+    --blue-wash: rgba(123, 147, 255, 0.16);
+  }
 }
 
 * { box-sizing: border-box; }
@@ -77,14 +105,14 @@ button { cursor: pointer; }
 .preset-menu {
   position: absolute; top: 34px; left: 26px; z-index: 20; width: 268px;
   background: var(--paper); border: 1px solid var(--ink);
-  box-shadow: 4px 4px 0 rgba(0, 0, 0, 0.08);
+  box-shadow: 4px 4px 0 var(--shadow);
 }
 .preset-list { max-height: 260px; overflow-y: auto; padding: 4px 0; }
 .preset-list .group-label { padding: 6px 12px 2px; font-size: 11px; color: var(--muted); }
 .preset-list button {
   display: block; width: 100%; padding: 6px 12px; border: 0; background: transparent; text-align: left;
 }
-.preset-list button:hover, .preset-list button:focus-visible { background: #f2f2f2; outline: none; }
+.preset-list button:hover, .preset-list button:focus-visible { background: var(--hover); outline: none; }
 .preset-list button[aria-selected="true"] { font-weight: 600; }
 .save-row { display: flex; gap: 6px; padding: 8px; border-top: 1px solid var(--rule); }
 .save-row input {
@@ -136,7 +164,7 @@ button { cursor: pointer; }
 .row { position: relative; display: flex; flex-direction: column; gap: 4px; cursor: ew-resize; touch-action: none; }
 .row-head { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; height: 16px; font-size: 12px; }
 .row-head .label { white-space: nowrap; }
-.value { font-family: var(--mono); font-size: 12px; color: #333333; white-space: nowrap; cursor: text; }
+.value { font-family: var(--mono); font-size: 12px; color: var(--ink-soft); white-space: nowrap; cursor: text; }
 .value-edit {
   width: 84px; height: 18px; margin: -2px 0; padding: 0 4px; border: 1px solid var(--blue);
   font-family: var(--mono); font-size: 12px; text-align: right; background: var(--paper);
@@ -153,7 +181,7 @@ button { cursor: pointer; }
 }
 .row:hover .thumb, .row.active .thumb { width: 10px; margin-left: -5px; }
 .meter {
-  position: absolute; left: 0; top: 7px; height: 3px; background: #c8c8c8;
+  position: absolute; left: 0; top: 7px; height: 3px; background: var(--meter);
   width: calc(var(--level, 0) * 100%); transition: background 80ms;
 }
 .meter.hot { background: var(--blue); }
@@ -174,7 +202,7 @@ button { cursor: pointer; }
 .inline .segmented { flex: 1; }
 
 .sync {
-  margin-left: 8px; border: 0; background: transparent; padding: 0; font-size: 11px; color: #6b6b6b;
+  margin-left: 8px; border: 0; background: transparent; padding: 0; font-size: 11px; color: var(--quiet);
 }
 .sync:hover { color: var(--ink); }
 .sync[aria-pressed="true"] { color: var(--blue); font-weight: 600; }
@@ -185,12 +213,12 @@ button { cursor: pointer; }
 
 /* ---- help ------------------------------------------------------------------- */
 .help {
-  position: absolute; inset: 0; z-index: 30; background: rgba(255, 255, 255, 0.97);
+  position: absolute; inset: 0; z-index: 30; background: var(--overlay);
   padding: 22px 28px; display: flex; flex-direction: column; gap: 14px;
 }
 .help header { display: flex; justify-content: space-between; align-items: baseline; border-bottom: 1px solid var(--ink); padding-bottom: 8px; }
 .help h2 { margin: 0; font-size: 17px; font-weight: 600; }
 .help dl { margin: 0; columns: 2; column-gap: 40px; overflow-y: auto; }
 .help dt { font-weight: 600; margin-top: 8px; break-after: avoid; }
-.help dd { margin: 2px 0 0; color: #333333; break-inside: avoid; }
-.help p { margin: 0; color: #333333; max-width: 720px; }
+.help dd { margin: 2px 0 0; color: var(--ink-soft); break-inside: avoid; }
+.help p { margin: 0; color: var(--ink-soft); max-width: 720px; }

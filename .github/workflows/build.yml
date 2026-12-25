@@ -15,6 +15,9 @@ env:
   BUILD_TYPE: Release
   PLUGINVAL_VERSION: v1.0.4
   ARTEFACTS: build/ParticleDelay_artefacts/Release
+  # Microsoft.Web.WebView2 NuGet package. The Windows plugin links its static
+  # loader (NEEDS_WEBVIEW2); this is the version JUCE 8.0.13 asks for.
+  WEBVIEW2_VERSION: 1.0.3485.44
 
 defaults:
   run:
@@ -34,17 +37,36 @@ jobs:
             pluginval: pluginval.app/Contents/MacOS/pluginval
           - name: Windows
             os: windows-latest
-            generator: Visual Studio 17 2022
+            # No generator: CMake picks the newest Visual Studio on the image, so
+            # the build survives the image moving to a new Visual Studio.
+            generator: ""
             pluginval: ./pluginval.exe
 
     steps:
       - uses: actions/checkout@v4
 
+      # JUCE looks for the package in the local NuGet folder unless
+      # JUCE_WEBVIEW2_PACKAGE_LOCATION names a directory that contains it.
+      - name: Fetch WebView2 SDK
+        if: runner.os == 'Windows'
+        run: |
+          tmp="$(cygpath -m "$RUNNER_TEMP")"
+          pkg="$tmp/webview2/Microsoft.Web.WebView2.$WEBVIEW2_VERSION"
+          curl -fsSL -o "$tmp/webview2.nupkg" \
+            "https://api.nuget.org/v3-flatcontainer/microsoft.web.webview2/$WEBVIEW2_VERSION/microsoft.web.webview2.$WEBVIEW2_VERSION.nupkg"
+          7z x -y -o"$pkg" "$tmp/webview2.nupkg" > /dev/null
+          test -f "$pkg/build/native/include/WebView2.h"
+          test -f "$pkg/build/native/x64/WebView2LoaderStatic.lib"
+          echo "WEBVIEW2_DIR=$tmp/webview2" >> "$GITHUB_ENV"
+
       - name: Configure
-        run: >
-          cmake -S . -B "$BUILD_DIR" -G "${{ matrix.generator }}"
-          -DPARTICLEDELAY_BUILD_TESTS=ON
-          -DPARTICLEDELAY_COPY_AFTER_BUILD=OFF
+        env:
+          GENERATOR: ${{ matrix.generator }}
+        run: |
+          args=(-S . -B "$BUILD_DIR" -DPARTICLEDELAY_BUILD_TESTS=ON -DPARTICLEDELAY_COPY_AFTER_BUILD=OFF)
+          if [ -n "$GENERATOR" ]; then args+=(-G "$GENERATOR"); fi
+          if [ -n "${WEBVIEW2_DIR:-}" ]; then args+=("-DJUCE_WEBVIEW2_PACKAGE_LOCATION=$WEBVIEW2_DIR"); fi
+          cmake "${args[@]}"
 
       - name: Build
         run: cmake --build "$BUILD_DIR" --config "$BUILD_TYPE" --parallel 4

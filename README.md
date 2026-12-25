@@ -65,14 +65,28 @@ are pre-reserved and capped, and full slots are recycled in place.
 ## Building
 
 Requires CMake ≥ 3.25, git, and a C++17 toolchain (Xcode on macOS, Visual Studio
-2022 on Windows). JUCE 8.0.13 is fetched automatically at configure time (a
+2022 or later on Windows). JUCE 8.0.13 is fetched automatically at configure time (a
 shallow clone of the pinned tag into the build tree), so no separate checkout is
 needed:
 
 ```sh
-cmake -B build -G Xcode          # Windows: cmake -B build -G "Visual Studio 17 2022"
+cmake -B build -G Xcode          # Windows: cmake -B build (uses the newest Visual Studio)
 cmake --build build --config Release
 ```
+
+On Windows the editor is a WebView2 page, and the build links the WebView2
+loader statically from the `Microsoft.Web.WebView2` NuGet package. Install it
+once from PowerShell (this is the version JUCE 8.0.13 asks for):
+
+```powershell
+Register-PackageSource -provider NuGet -name nugetRepository -location https://www.nuget.org/api/v2
+Install-Package Microsoft.Web.WebView2 -Scope CurrentUser -RequiredVersion 1.0.3485.44 -Source nugetRepository
+```
+
+Or unpack the package anywhere and pass its parent folder with
+`-DJUCE_WEBVIEW2_PACKAGE_LOCATION=...`, which is what CI does. Users only need
+the WebView2 Runtime, which ships with Windows 11 and current Windows 10. Where it is
+missing, the plugin opens its native editor instead.
 
 To use a JUCE checkout you already have (offline builds, or sharing one clone
 between projects), point `JUCE_PATH` at it. It must be JUCE 8.0.13:
