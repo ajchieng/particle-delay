@@ -7,10 +7,24 @@
 // Ink for motion, blue only for what is heard: floor contacts whose elapsedMs
 // falls inside the window, and the window itself.
 
-const INK = "#111111";
-const BLUE = "#1f3bd1";
-const GREY = "#8a8a8a";
 const reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)");
+
+// Canvas colours come from the stylesheet's variables, so the figure follows
+// the light/dark appearance with the rest of the page. Re-read when the
+// appearance changes; each canvas registers a redraw for that moment.
+const darkScheme = window.matchMedia("(prefers-color-scheme: dark)");
+const theme = {};
+const themeListeners = [];
+function readTheme() {
+  const css = getComputedStyle(document.documentElement);
+  for (const name of ["paper", "ink", "muted", "faint", "grid", "blue", "blue-wash", "mono"])
+    theme[name] = css.getPropertyValue("--" + name).trim();
+}
+readTheme();
+darkScheme.addEventListener("change", () => {
+  readTheme();
+  for (const redraw of themeListeners) redraw();
+});
 
 function setupCanvas(canvas, cssW, cssH) {
   const dpr = window.devicePixelRatio || 1;
@@ -46,6 +60,11 @@ export class Field {
     this.rings = [];
     this.lastActive = 0;
     this.raf = 0;
+    themeListeners.push(() => {
+      // Old trail stamps carry the previous ink colour: drop them.
+      this.trailCtx.clearRect(0, 0, this.W, this.H);
+      this.request();
+    });
     this.draw();
   }
 
@@ -82,29 +101,30 @@ export class Field {
 
   drawBackground(ctx) {
     const { W, floorY } = this;
-    ctx.fillStyle = "#ffffff";
+    ctx.fillStyle = theme.paper;
     ctx.fillRect(0, 0, W, this.H);
-    ctx.strokeStyle = "#eeeeee";
+    ctx.strokeStyle = theme.grid;
     ctx.lineWidth = 1;
     ctx.beginPath();
     for (let i = 1; i < 12; i++) { const x = Math.round((W * i) / 12) + 0.5; ctx.moveTo(x, 0); ctx.lineTo(x, floorY); }
     for (let i = 1; i < 5; i++) { const y = Math.round((floorY * i) / 5) + 0.5; ctx.moveTo(0, y); ctx.lineTo(W, y); }
     ctx.stroke();
 
-    ctx.strokeStyle = "rgba(17,17,17,0.25)";
+    ctx.strokeStyle = theme.ink;
+    ctx.globalAlpha = 0.25;
     ctx.beginPath();
     for (let x = 4; x < W; x += 10) { ctx.moveTo(x, floorY + 2); ctx.lineTo(x - 7, floorY + 9); }
     ctx.stroke();
-    ctx.strokeStyle = INK;
+    ctx.globalAlpha = 1;
     ctx.lineWidth = 1.5;
     ctx.beginPath(); ctx.moveTo(0, floorY + 0.75); ctx.lineTo(W, floorY + 0.75); ctx.stroke();
 
-    ctx.fillStyle = "#555555";
-    ctx.font = "10px " + getComputedStyle(document.body).getPropertyValue("--mono");
+    ctx.fillStyle = theme.muted;
+    ctx.font = "10px " + theme.mono;
     ctx.textBaseline = "alphabetic";
     ctx.textAlign = "left"; ctx.fillText("pan L", 0, this.H - 1);
     ctx.textAlign = "right"; ctx.fillText("pan R", W, this.H - 1);
-    ctx.textAlign = "center"; ctx.fillText("floor — bounces inside the echo window are heard", W / 2, this.H - 1);
+    ctx.textAlign = "center"; ctx.fillText("floor", W / 2, this.H - 1);
   }
 
   draw() {
@@ -117,11 +137,13 @@ export class Field {
     trailCtx.fillStyle = "rgba(0,0,0,0.09)";
     trailCtx.fillRect(0, 0, W, H);
     trailCtx.globalCompositeOperation = "source-over";
-    trailCtx.fillStyle = "rgba(17,17,17,0.55)";
+    trailCtx.fillStyle = theme.ink;
+    trailCtx.globalAlpha = 0.55;
     for (let i = 0; i < this.count; i++) {
       const x = this.px(this.particles[i * 4]), y = this.py(this.particles[i * 4 + 1]);
       trailCtx.fillRect(x - 0.6, y - 0.6, 1.2, 1.2);
     }
+    trailCtx.globalAlpha = 1;
 
     this.drawBackground(ctx);
     ctx.drawImage(this.trail, 0, 0, W, H);
@@ -133,14 +155,14 @@ export class Field {
       const t = (now - r.t0) / life;
       const radius = reducedMotion.matches ? 6 : 3 + t * 12 * (0.5 + r.energy * 0.5);
       ctx.globalAlpha = (1 - t) * (r.heard ? 1 : 0.6);
-      ctx.strokeStyle = r.heard ? BLUE : GREY;
+      ctx.strokeStyle = r.heard ? theme.blue : theme.faint;
       ctx.lineWidth = r.heard ? 1.4 : 1;
       ctx.beginPath(); ctx.arc(r.x, this.floorY, radius, 0, Math.PI * 2); ctx.stroke();
     }
     ctx.globalAlpha = 1;
 
     // Particles: ink dots sized by energy.
-    ctx.fillStyle = INK;
+    ctx.fillStyle = theme.ink;
     for (let i = 0; i < this.count; i++) {
       const e = Math.min(1, Math.max(0, this.particles[i * 4 + 2]));
       const x = this.px(this.particles[i * 4]), y = this.py(this.particles[i * 4 + 1]);
@@ -168,6 +190,7 @@ export class Strip {
     this.particles = new Float32Array(0);
     this.count = 0;
     this.raf = 0;
+    themeListeners.push(() => this.request());
     this.bindPointer();
     this.request();
   }
@@ -185,14 +208,14 @@ export class Strip {
     const axisY = 14;
     ctx.clearRect(0, 0, W, H);
 
-    ctx.fillStyle = "rgba(31,59,209,0.12)";
+    ctx.fillStyle = theme["blue-wash"];
     ctx.fillRect(a, axisY - 8, b - a, 16);
 
-    ctx.strokeStyle = INK; ctx.lineWidth = 1;
+    ctx.strokeStyle = theme.ink; ctx.lineWidth = 1;
     ctx.beginPath(); ctx.moveTo(0, axisY + 0.5); ctx.lineTo(W, axisY + 0.5); ctx.stroke();
 
-    ctx.font = "10px " + getComputedStyle(document.body).getPropertyValue("--mono");
-    ctx.fillStyle = "#555555"; ctx.textAlign = "center"; ctx.textBaseline = "alphabetic";
+    ctx.font = "10px " + theme.mono;
+    ctx.fillStyle = theme.muted; ctx.textAlign = "center"; ctx.textBaseline = "alphabetic";
     for (const [ms, label] of [[1, "1 ms"], [10, "10 ms"], [100, "100 ms"], [1000, "1 s"], [10000, "10 s"]]) {
       const x = Math.round(this.x(ms)) + 0.5;
       ctx.beginPath(); ctx.moveTo(x, axisY - 3); ctx.lineTo(x, axisY + 4); ctx.stroke();
@@ -207,12 +230,12 @@ export class Strip {
       const x = Math.round(this.x(elapsed)) + 0.5;
       const heard = elapsed >= Math.min(min, max) && elapsed <= Math.max(min, max);
       ctx.globalAlpha = 0.25 + e * 0.75;
-      ctx.strokeStyle = heard ? BLUE : GREY;
+      ctx.strokeStyle = heard ? theme.blue : theme.faint;
       ctx.beginPath(); ctx.moveTo(x, axisY - 6); ctx.lineTo(x, axisY + 6); ctx.stroke();
     }
     ctx.globalAlpha = 1;
 
-    ctx.fillStyle = BLUE;
+    ctx.fillStyle = theme.blue;
     ctx.fillRect(Math.round(a) - 3, axisY - 11, 6, 22);
     ctx.fillRect(Math.round(b) - 3, axisY - 11, 6, 22);
 
