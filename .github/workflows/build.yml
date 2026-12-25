@@ -1,0 +1,126 @@
+name: Build
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  BUILD_DIR: build
+  BUILD_TYPE: Release
+  PLUGINVAL_VERSION: v1.0.4
+  ARTEFACTS: build/ParticleDelay_artefacts/Release
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  build:
+    name: ${{ matrix.name }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: macOS
+            os: macos-latest
+            generator: Xcode
+            pluginval: pluginval.app/Contents/MacOS/pluginval
+          - name: Windows
+            os: windows-latest
+            generator: Visual Studio 17 2022
+            pluginval: ./pluginval.exe
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Configure
+        run: >
+          cmake -S . -B "$BUILD_DIR" -G "${{ matrix.generator }}"
+          -DPARTICLEDELAY_BUILD_TESTS=ON
+          -DPARTICLEDELAY_COPY_AFTER_BUILD=OFF
+
+      - name: Build
+        run: cmake --build "$BUILD_DIR" --config "$BUILD_TYPE" --parallel 4
+
+      - name: Run DSP tests
+        run: |
+          if [ "$RUNNER_OS" = "Windows" ]; then
+            "$BUILD_DIR/ParticleDelayTests_artefacts/$BUILD_TYPE/ParticleDelayTests.exe"
+          else
+            "$BUILD_DIR/ParticleDelayTests_artefacts/$BUILD_TYPE/ParticleDelayTests"
+          fi
+
+      - name: Download pluginval
+        run: |
+          curl -fsSL -o pluginval.zip \
+            "https://github.com/Tracktion/pluginval/releases/download/${PLUGINVAL_VERSION}/pluginval_${{ matrix.name }}.zip"
+          7z x -y pluginval.zip > /dev/null
+
+      - name: pluginval (VST3)
+        run: >
+          ${{ matrix.pluginval }} --strictness-level 10 --verbose
+          --validate "$ARTEFACTS/VST3/Particle Delay.vst3"
+
+      # The AU has to be registered with the system before auval/pluginval can
+      # load it, so install it into the user's Components folder first.
+      - name: Install AU
+        if: runner.os == 'macOS'
+        run: |
+          mkdir -p ~/Library/Audio/Plug-Ins/Components
+          cp -R "$ARTEFACTS/AU/Particle Delay.component" ~/Library/Audio/Plug-Ins/Components/
+          killall -9 AudioComponentRegistrar 2>/dev/null || true
+
+      - name: auval
+        if: runner.os == 'macOS'
+        run: auval -v aufx Ptd1 Chng
+
+      - name: pluginval (AU)
+        if: runner.os == 'macOS'
+        run: >
+          ${{ matrix.pluginval }} --strictness-level 10 --verbose
+          --validate ~/Library/Audio/Plug-Ins/Components/"Particle Delay.component"
+
+      # Unsigned installers: these only check that the packaging scripts still
+      # work. Release builds are signed/notarized locally (see README).
+      - name: Package (macOS, unsigned)
+        if: runner.os == 'macOS'
+        run: BUILD_DIR="$BUILD_DIR" ./scripts/package_mac.sh
+
+      - name: Package (Windows, unsigned)
+        if: runner.os == 'Windows'
+        run: |
+          if ! command -v iscc > /dev/null; then
+            ISCC="/c/Program Files (x86)/Inno Setup 6/ISCC.exe"
+            if [ ! -f "$ISCC" ]; then
+              choco install innosetup --no-progress -y
+            fi
+            export PATH="/c/Program Files (x86)/Inno Setup 6:$PATH"
+          fi
+          VERSION="$(sed -n 's/^project(ParticleDelay VERSION \([0-9.]*\).*/\1/p' CMakeLists.txt)"
+          # Stop Git Bash from rewriting /D... switches into Windows paths.
+          MSYS_NO_PATHCONV=1 iscc "/DAppVersion=$VERSION" scripts/package_win.iss
+
+      - name: Upload plugins
+        uses: actions/upload-artifact@v4
+        with:
+          name: ParticleDelay-${{ matrix.name }}-plugins
+          path: |
+            ${{ env.ARTEFACTS }}/VST3
+            ${{ env.ARTEFACTS }}/AU
+          if-no-files-found: error
+
+      - name: Upload installer
+        uses: actions/upload-artifact@v4
+        with:
+          name: ParticleDelay-${{ matrix.name }}-installer-unsigned
+          path: |
+            dist/*.pkg
+            dist/*.exe
+          if-no-files-found: error

@@ -1,11 +1,13 @@
 # Build output
 build/
+build-*/
+dist/
 
-# JUCE is pulled in via a sibling shallow clone (symlink); don't commit its source.
-# Re-create with either:
-#   ln -s ../chieng-saturation/JUCE JUCE
+# JUCE 8.0.13 is fetched by CMake (FetchContent) into the build tree. If you keep
+# a local checkout inside the repo instead, it stays out of git:
 #   git clone --depth 1 --branch 8.0.13 https://github.com/juce-framework/JUCE.git JUCE
-JUCE/
+#   cmake -B build -DJUCE_PATH="$PWD/JUCE"
+/JUCE
 
 # macOS
 .DS_Store

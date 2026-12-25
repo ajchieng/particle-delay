@@ -1,20 +1,57 @@
 cmake_minimum_required(VERSION 3.25)
 
+# Release targets: universal macOS binaries (Apple Silicon + Intel) for 10.15+.
+# These must be set before project(). Pass -DCMAKE_OSX_ARCHITECTURES=arm64 for a
+# faster single-arch local build.
+if(NOT CMAKE_OSX_ARCHITECTURES)
+    set(CMAKE_OSX_ARCHITECTURES "arm64;x86_64" CACHE STRING "macOS architectures to build" FORCE)
+endif()
+if(NOT CMAKE_OSX_DEPLOYMENT_TARGET)
+    set(CMAKE_OSX_DEPLOYMENT_TARGET "10.15" CACHE STRING "Minimum macOS version" FORCE)
+endif()
+
+# Link the MSVC runtime statically so the plugin doesn't need the VC++ redistributable.
+set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
+
 project(ParticleDelay VERSION 0.1.0 LANGUAGES C CXX)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 
-# JUCE lives in ./JUCE (symlink to a shallow clone of tag 8.0.13). Override with
-# -DJUCE_PATH=/path/to/JUCE if you keep JUCE somewhere else.
-set(JUCE_PATH "${CMAKE_CURRENT_SOURCE_DIR}/JUCE" CACHE PATH "Path to the JUCE framework")
-add_subdirectory("${JUCE_PATH}" "${CMAKE_BINARY_DIR}/JUCE")
+#==============================================================================
+# JUCE 8.0.13. By default it is fetched (shallow clone of the pinned tag) into the
+# build tree. To use a local checkout instead, configure with
+#   -DJUCE_PATH=/path/to/JUCE
+set(PARTICLEDELAY_JUCE_TAG "8.0.13")
+set(JUCE_PATH "" CACHE PATH "Local JUCE ${PARTICLEDELAY_JUCE_TAG} checkout (leave empty to fetch it)")
+
+if(JUCE_PATH)
+    if(NOT EXISTS "${JUCE_PATH}/CMakeLists.txt")
+        message(FATAL_ERROR "JUCE_PATH='${JUCE_PATH}' is not a JUCE checkout. "
+                            "Point it at JUCE ${PARTICLEDELAY_JUCE_TAG} or clear it to fetch JUCE.")
+    endif()
+    add_subdirectory("${JUCE_PATH}" "${CMAKE_BINARY_DIR}/JUCE")
+else()
+    include(FetchContent)
+    FetchContent_Declare(juce
+        GIT_REPOSITORY https://github.com/juce-framework/JUCE.git
+        GIT_TAG        ${PARTICLEDELAY_JUCE_TAG}
+        GIT_SHALLOW    TRUE
+        GIT_PROGRESS   TRUE)
+    FetchContent_MakeAvailable(juce)
+endif()
+
+# Copy the built plugins into the user's plug-in folders after each build. Handy
+# locally; CI turns it off (-DPARTICLEDELAY_COPY_AFTER_BUILD=OFF).
+option(PARTICLEDELAY_COPY_AFTER_BUILD "Install plugins into the system plug-in folders after building" ON)
 
 juce_add_binary_data(ParticleDelayAssets
     SOURCES
         Assets/Fonts/GeistMono-Regular.ttf
         Assets/Fonts/BarlowCondensed-Regular.ttf
-        Assets/Fonts/BarlowCondensed-SemiBold.ttf)
+        Assets/Fonts/BarlowCondensed-SemiBold.ttf
+        # Pre-rendered knob frames; regenerate with Tools/render_knob_filmstrip.cpp.
+        Assets/Knobs/KnobFilmstrip.png)
 
 juce_add_plugin(ParticleDelay
     COMPANY_NAME            "Chieng"
@@ -29,7 +66,7 @@ juce_add_plugin(ParticleDelay
     NEEDS_MIDI_OUTPUT       FALSE
     IS_MIDI_EFFECT          FALSE
     EDITOR_WANTS_KEYBOARD_FOCUS FALSE
-    COPY_PLUGIN_AFTER_BUILD TRUE)       # auto-installs to ~/Library/Audio/Plug-Ins/Components
+    COPY_PLUGIN_AFTER_BUILD ${PARTICLEDELAY_COPY_AFTER_BUILD})  # see option above
 
 juce_generate_juce_header(ParticleDelay)
 
@@ -77,7 +114,6 @@ if(PARTICLEDELAY_BUILD_TESTS)
         Source/ParticleLookAndFeel.cpp
         Source/PresetManager.cpp
         Source/DSP/CapturedHit.cpp
-        Source/DSP/DelayBuffer.cpp
         Source/DSP/TransientDetector.cpp
         Source/DSP/ParticleSystem.cpp
         Source/DSP/WetFinisher.cpp)

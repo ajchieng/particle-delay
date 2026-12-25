@@ -64,25 +64,36 @@ are pre-reserved and capped, and full slots are recycled in place.
 
 ## Building
 
-Requires CMake ≥ 3.25 and a C++17 toolchain (Xcode on macOS). JUCE 8.0.13 must
-be available at `./JUCE`:
+Requires CMake ≥ 3.25, git, and a C++17 toolchain (Xcode on macOS, Visual Studio
+2022 on Windows). JUCE 8.0.13 is fetched automatically at configure time (a
+shallow clone of the pinned tag into the build tree), so no separate checkout is
+needed:
 
 ```sh
-# Option A: symlink an existing JUCE checkout
-ln -s ../chieng-saturation/JUCE JUCE
-# Option B: fresh shallow clone
-git clone --depth 1 --branch 8.0.13 https://github.com/juce-framework/JUCE.git JUCE
-```
-
-Then configure and build:
-
-```sh
-cmake -B build -G Xcode
+cmake -B build -G Xcode          # Windows: cmake -B build -G "Visual Studio 17 2022"
 cmake --build build --config Release
 ```
 
-Artefacts land in `build/ParticleDelay_artefacts/Release/`. The AU is also
-auto-copied to `~/Library/Audio/Plug-Ins/Components/` (Logic, etc.). Validate it
+To use a JUCE checkout you already have (offline builds, or sharing one clone
+between projects), point `JUCE_PATH` at it. It must be JUCE 8.0.13:
+
+```sh
+cmake -B build -G Xcode -DJUCE_PATH=/path/to/JUCE
+```
+
+Build settings worth knowing:
+
+| Option | Default | Effect |
+|--------|---------|--------|
+| `PARTICLEDELAY_COPY_AFTER_BUILD` | `ON` | Copies the plugins into the system plug-in folders after each build (`~/Library/Audio/Plug-Ins/…` on macOS; `C:\Program Files\Common Files\VST3` on Windows, which needs an elevated shell). CI sets it `OFF`. |
+| `PARTICLEDELAY_BUILD_TESTS` | `OFF` | Adds the `ParticleDelayTests` console app (see below). |
+| `CMAKE_OSX_ARCHITECTURES` | `arm64;x86_64` | Universal binary. Pass `arm64` for a faster local build. |
+| `CMAKE_OSX_DEPLOYMENT_TARGET` | `10.15` | Minimum macOS version. |
+
+On Windows the MSVC runtime is linked statically, so users don't need the VC++
+redistributable.
+
+Artefacts land in `build/ParticleDelay_artefacts/Release/`. Validate the AU
 with:
 
 ```sh
@@ -99,6 +110,59 @@ cmake -B build -G Xcode -DPARTICLEDELAY_BUILD_TESTS=ON
 cmake --build build --config Release --target ParticleDelayTests
 ./build/ParticleDelayTests_artefacts/Release/ParticleDelayTests
 ```
+
+### Continuous integration
+
+[`.github/workflows/build.yml`](.github/workflows/build.yml) runs on every push
+to `main` and on pull requests, on macOS and Windows. It configures with the
+tests enabled, builds Release, runs `ParticleDelayTests`, runs
+[pluginval](https://github.com/Tracktion/pluginval) at strictness 10 on the VST3
+(and on the AU on macOS), runs `auval` on macOS, and builds unsigned installers
+with the packaging scripts below. The plugins and installers are uploaded as
+workflow artifacts. CI artifacts are unsigned and only for testing.
+
+### Release packaging
+
+Both scripts package an existing Release build in `build/` (configure with
+`-DPARTICLEDELAY_COPY_AFTER_BUILD=OFF` for release builds) and write the
+installer to `dist/`. The version comes from `project(... VERSION)` in
+`CMakeLists.txt`.
+
+**macOS** — [`scripts/package_mac.sh`](scripts/package_mac.sh) builds
+`dist/ParticleDelay-<version>-macOS.pkg`, which installs the AU into
+`/Library/Audio/Plug-Ins/Components` and the VST3 into
+`/Library/Audio/Plug-Ins/VST3` (each can be deselected in the installer).
+Signing and notarization are driven by environment variables. Each step is
+skipped, with a message, when its variable is unset, which gives an unsigned
+test package:
+
+| Variable | Used for |
+|----------|----------|
+| `DEVELOPER_ID_APP` | `codesign` of the AU and VST3 with hardened runtime, e.g. `"Developer ID Application: Name (TEAMID)"` |
+| `DEVELOPER_ID_INSTALLER` | Signing the `.pkg`, e.g. `"Developer ID Installer: Name (TEAMID)"` |
+| `NOTARY_PROFILE` | `xcrun notarytool submit --wait` then `xcrun stapler staple`. Create the profile once with `xcrun notarytool store-credentials`. Needs both identities. |
+
+```sh
+DEVELOPER_ID_APP="Developer ID Application: …" \
+DEVELOPER_ID_INSTALLER="Developer ID Installer: …" \
+NOTARY_PROFILE=particle-delay-notary \
+  scripts/package_mac.sh
+```
+
+`BUILD_DIR`, `BUILD_CONFIG`, `VERSION` and `OUT_DIR` override the defaults.
+
+**Windows** — [`scripts/package_win.iss`](scripts/package_win.iss) is an
+[Inno Setup 6](https://jrsoftware.org/isinfo.php) script that installs
+`Particle Delay.vst3` into `C:\Program Files\Common Files\VST3`
+(`{commoncf64}\VST3`):
+
+```bat
+iscc /DAppVersion=0.1.0 scripts\package_win.iss
+```
+
+Code signing with Azure Trusted Signing is stubbed out in comments at the top of
+the script: sign the plugin DLL with `signtool` before running ISCC, then enable
+the `SignTool` lines so the installer and uninstaller are signed too.
 
 ## Starting points / presets
 

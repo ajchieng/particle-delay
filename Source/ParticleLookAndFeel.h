@@ -31,9 +31,13 @@ namespace ParticlePalette
 }
 
 //==============================================================================
-// Custom look for the whole editor: drawn rotary knobs with a glowing value arc
-// and warm drag feedback, dark rounded combo boxes / popups, and pill-style
-// toggle buttons. All procedural - no image assets.
+// Custom look for the whole editor: rotary knobs with a glowing value arc and
+// warm drag feedback, dark rounded combo boxes / popups, and pill-style toggle
+// buttons. The knob body is a pre-rendered filmstrip (Assets/Knobs, made by
+// Tools/render_knob_filmstrip.cpp): one frame per position, picked from the
+// slider value, the way hardware-style plugins draw photoreal knobs. Everything
+// else is drawn in code, and the knob falls back to a drawn body if the strip
+// is missing or turned off.
 class ParticleLookAndFeel : public juce::LookAndFeel_V4
 {
 public:
@@ -65,6 +69,17 @@ public:
     void drawButtonText (juce::Graphics&, juce::TextButton&,
                          bool shouldDrawButtonAsHighlighted,
                          bool shouldDrawButtonAsDown) override;
+
+    // Switch between the pre-rendered filmstrip knob and the drawn vector body.
+    void setUseFilmstripKnobs (bool shouldUse) noexcept { useFilmstripKnobs = shouldUse; }
+    bool isUsingFilmstripKnobs() const noexcept { return useFilmstripKnobs && knobFilmstrip.isValid(); }
+
+private:
+    void drawFilmstripKnob (juce::Graphics&, juce::Point<float> centre, float knobRadius, float sliderPos) const;
+    void drawVectorKnobBody (juce::Graphics&, juce::Point<float> centre, float bodyRadius) const;
+
+    juce::Image knobFilmstrip;   // vertical strip of square frames, minimum at the top
+    bool useFilmstripKnobs = true;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (ParticleLookAndFeel)
 };

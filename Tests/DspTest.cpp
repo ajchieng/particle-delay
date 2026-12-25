@@ -9,6 +9,7 @@
 #include <chrono>
 #include <cmath>
 #include <cstdio>
+#include <cstdlib>
 #include <limits>
 #include <memory>
 #include <vector>
@@ -130,6 +131,18 @@ int main()
         inspectLabels (*editor, labelCount, darkLabelCount);
         inspectVisibleLabelFit (*editor, visibleLabelCount, overflowingLabelCount, firstOverflowingLabel);
         inspectDoubleClickEditableSliders (*editor, sliderCount, editableSliderCount);
+
+        // Optional UI snapshot for eyeballing look changes without a DAW:
+        //   PARTICLEDELAY_SNAPSHOT=/path/editor.png ./ParticleDelayTests
+        if (const char* snapshotPath = std::getenv ("PARTICLEDELAY_SNAPSHOT"))
+        {
+            const auto image = editor->createComponentSnapshot (editor->getLocalBounds(), true, 2.0f);
+            juce::File out (snapshotPath);
+            out.deleteFile();
+            juce::FileOutputStream stream (out);
+            if (stream.openedOk() && juce::PNGImageFormat().writeImageToStream (image, stream))
+                std::printf ("  wrote editor snapshot to %s\n", snapshotPath);
+        }
 
         check (editor->getWidth() == 900 && editor->getHeight() == 574,
                "editor uses the default 900x574 frame");

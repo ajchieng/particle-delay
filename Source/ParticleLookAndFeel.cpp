@@ -15,11 +15,20 @@ namespace
     {
         return slider.findColour (juce::Slider::rotarySliderFillColourId);
     }
+
+    // The knob's radius inside each filmstrip frame, as a fraction of half the
+    // frame. Must match kKnobRadius in Tools/render_knob_filmstrip.cpp; the rest
+    // of the frame is drop shadow.
+    constexpr float filmstripKnobFraction = 0.86f;
 }
 
 //==============================================================================
 ParticleLookAndFeel::ParticleLookAndFeel()
 {
+    // ImageCache shares one decoded copy of the strip between plugin instances.
+    knobFilmstrip = juce::ImageCache::getFromMemory (BinaryData::KnobFilmstrip_png,
+                                                     BinaryData::KnobFilmstrip_pngSize);
+
     // Make light text the default for every label created under this dark
     // LookAndFeel, including labels JUCE creates internally for controls.
     setColour (juce::Label::textColourId,                 textPrimary);
@@ -88,10 +97,16 @@ void ParticleLookAndFeel::drawRotarySlider (juce::Graphics& g, int x, int y, int
     const float arcR     = radius - 4.0f;
     const float angle    = rotaryStartAngle + sliderPos * (rotaryEndAngle - rotaryStartAngle);
     const float bodyR    = juce::jmax (4.0f, arcR - 12.0f);
+    const bool filmstrip = isUsingFilmstripKnobs();
 
     const bool active = slider.isMouseButtonDown() || slider.isMouseOverOrDragging();
     const juce::Colour arcColour = active ? sliderAccent (slider).brighter (0.25f)
                                           : sliderAccent (slider);
+
+    // The rendered knob goes underneath, so the value arc sits on top of its
+    // drop shadow rather than being dimmed by it.
+    if (filmstrip)
+        drawFilmstripKnob (g, centre, juce::jmax (4.0f, arcR - lineW * 1.2f - 5.0f), sliderPos);
 
     juce::Path track;
     track.addCentredArc (centre.x, centre.y, arcR, arcR, 0.0f, rotaryStartAngle, rotaryEndAngle, true);
@@ -109,12 +124,6 @@ void ParticleLookAndFeel::drawRotarySlider (juce::Graphics& g, int x, int y, int
         g.strokePath (value, juce::PathStrokeType (lineW * 1.15f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
     }
 
-    g.setColour (field);
-    g.fillEllipse (centre.x - bodyR, centre.y - bodyR, bodyR * 2.0f, bodyR * 2.0f);
-    g.setColour (juce::Colour { 0x0affffff });
-    g.drawEllipse (centre.x - bodyR + 1.0f, centre.y - bodyR + 1.0f,
-                   bodyR * 2.0f - 2.0f, bodyR * 2.0f - 2.0f, 1.0f);
-
     for (float t : { 0.0f, 0.25f, 0.5f, 0.75f, 1.0f })
     {
         const float tickAngle = rotaryStartAngle + t * (rotaryEndAngle - rotaryStartAngle);
@@ -126,12 +135,55 @@ void ParticleLookAndFeel::drawRotarySlider (juce::Graphics& g, int x, int y, int
         g.drawLine ({ inner, outer }, 1.0f);
     }
 
+    if (filmstrip)
+        return;   // the rendered knob carries its own pointer, so no indicator dot
+
+    drawVectorKnobBody (g, centre, bodyR);
+
     const auto dot = centre + juce::Point<float> { std::sin (angle) * (arcR - 4.0f),
                                                   -std::cos (angle) * (arcR - 4.0f) };
     g.setColour (arcColour.withAlpha (0.35f));
     g.fillEllipse (dot.x - 6.5f, dot.y - 6.5f, 13.0f, 13.0f);
     g.setColour (arcColour);
     g.fillEllipse (dot.x - 3.0f, dot.y - 3.0f, 6.0f, 6.0f);
+}
+
+void ParticleLookAndFeel::drawFilmstripKnob (juce::Graphics& g, juce::Point<float> centre,
+                                             float knobRadius, float sliderPos) const
+{
+    // Frames are square and stacked vertically, so the count follows from the
+    // image's shape. Each frame is the knob at one rotation under a fixed light;
+    // picking a frame (rather than rotating one image) keeps the highlights still.
+    const int frameSize = knobFilmstrip.getWidth();
+    const int numFrames = knobFilmstrip.getHeight() / frameSize;
+    const int frame = juce::jlimit (0, numFrames - 1,
+                                    juce::roundToInt (sliderPos * (float) (numFrames - 1)));
+
+    // Scale the frame so the knob inside it (not the whole frame) is knobRadius.
+    const float side = 2.0f * knobRadius / filmstripKnobFraction;
+    const auto dest = juce::Rectangle<float> (side, side).withCentre (centre);
+
+    juce::Graphics::ScopedSaveState state (g);
+    g.setImageResamplingQuality (juce::Graphics::highResamplingQuality);
+    // getClippedImage shares the strip's pixels (no copy); the float overload of
+    // drawImage keeps sub-pixel placement so the knob stays centred in the arc.
+    g.drawImage (knobFilmstrip.getClippedImage ({ 0, frame * frameSize, frameSize, frameSize }), dest);
+
+    // Dark band behind the centred value read-out so light text stays legible
+    // over the brushed-metal highlight.
+    const float bandH = 20.0f;
+    const float bandW = knobRadius * 1.25f;
+    g.setColour (field.withAlpha (0.55f));
+    g.fillRoundedRectangle (juce::Rectangle<float> (bandW, bandH).withCentre (centre), bandH * 0.5f);
+}
+
+void ParticleLookAndFeel::drawVectorKnobBody (juce::Graphics& g, juce::Point<float> centre, float bodyR) const
+{
+    g.setColour (field);
+    g.fillEllipse (centre.x - bodyR, centre.y - bodyR, bodyR * 2.0f, bodyR * 2.0f);
+    g.setColour (juce::Colour { 0x0affffff });
+    g.drawEllipse (centre.x - bodyR + 1.0f, centre.y - bodyR + 1.0f,
+                   bodyR * 2.0f - 2.0f, bodyR * 2.0f - 2.0f, 1.0f);
 }
 
 juce::Label* ParticleLookAndFeel::createSliderTextBox (juce::Slider& slider)
