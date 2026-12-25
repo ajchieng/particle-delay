@@ -141,6 +141,15 @@ private:
 
     void triggerReplay (const EchoEvent& e, float smoothness);
     void clearEngine();
+
+    // SPIKE: synthetic hits for repeatable UI benchmarks. PD_BENCH_HITS=1 adds a
+    // 12 ms noise burst to the input every 450 ms. Output is silenced while
+    // PD_BENCH_HITS is set (see also PD_BENCH in the editor). Off unless the environment asks for it.
+    void injectBenchHits (juce::AudioBuffer<float>&, int numSamples);
+    bool benchHits = false;
+    int benchCountdown = 0;
+    int benchBurstPos = -1;
+    juce::Random benchRandom;
     void pushWetFinisherParameters();
     void retireSource (uint64_t sourceId);
     void removeReplayVoice (int index);

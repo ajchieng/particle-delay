@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <cstdlib>
 
 namespace
 {
@@ -27,6 +28,35 @@ ParticleDelayAudioProcessor::ParticleDelayAudioProcessor()
 {
     apvts.state.setProperty (PresetManager::stateVersionProperty,
                              PresetManager::currentStateVersion, nullptr);
+
+    benchHits = std::getenv ("PD_BENCH_HITS") != nullptr;
+}
+
+void ParticleDelayAudioProcessor::injectBenchHits (juce::AudioBuffer<float>& buffer, int numSamples)
+{
+    const int period   = juce::jmax (1, (int) (currentSampleRate * 0.45));
+    const int burstLen = juce::jmax (1, (int) (currentSampleRate * 0.012));
+    const int channels = juce::jmin (2, buffer.getNumChannels());
+
+    for (int i = 0; i < numSamples; ++i)
+    {
+        if (--benchCountdown <= 0)
+        {
+            benchCountdown = period;
+            benchBurstPos = 0;
+        }
+
+        if (benchBurstPos < 0)
+            continue;
+
+        const float env = 1.0f - (float) benchBurstPos / (float) burstLen;
+        const float s = 0.6f * env * (benchRandom.nextFloat() * 2.0f - 1.0f);
+        for (int ch = 0; ch < channels; ++ch)
+            buffer.addSample (ch, i, s);
+
+        if (++benchBurstPos >= burstLen)
+            benchBurstPos = -1;
+    }
 }
 
 ParticleDelayAudioProcessor::~ParticleDelayAudioProcessor() = default;
@@ -381,6 +411,9 @@ void ParticleDelayAudioProcessor::processBlock (juce::AudioBuffer<float>& buffer
     for (int ch = numInputChannels; ch < buffer.getNumChannels(); ++ch)
         buffer.clear (ch, 0, numSamples);
 
+    if (benchHits)
+        injectBenchHits (buffer, numSamples);
+
     // Per-sample decay for the input meter (~300 ms release).
     const float meterRelease = std::exp (-1.0f / (0.3f * (float) currentSampleRate));
 
@@ -584,6 +617,10 @@ void ParticleDelayAudioProcessor::processBlock (juce::AudioBuffer<float>& buffer
     }
 
     inputLevel.store (inputLevelEnv, std::memory_order_relaxed);
+
+    // Benchmark runs are processed in full but kept silent.
+    if (benchHits)
+        buffer.clear();
 }
 
 //==============================================================================

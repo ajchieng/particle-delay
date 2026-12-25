@@ -14,7 +14,8 @@ juce_add_binary_data(ParticleDelayAssets
     SOURCES
         Assets/Fonts/GeistMono-Regular.ttf
         Assets/Fonts/BarlowCondensed-Regular.ttf
-        Assets/Fonts/BarlowCondensed-SemiBold.ttf)
+        Assets/Fonts/BarlowCondensed-SemiBold.ttf
+        Assets/Web/particle_view.html)
 
 juce_add_plugin(ParticleDelay
     COMPANY_NAME            "Chieng"
@@ -38,6 +39,7 @@ target_sources(ParticleDelay PRIVATE
     Source/PluginEditor.cpp
     Source/ParticleLookAndFeel.cpp
     Source/PresetManager.cpp
+    Source/WebParticleView.cpp
     Source/DSP/CapturedHit.cpp
     Source/DSP/TransientDetector.cpp
     Source/DSP/ParticleSystem.cpp
@@ -46,7 +48,7 @@ target_sources(ParticleDelay PRIVATE
 target_include_directories(ParticleDelay PRIVATE Source)
 
 target_compile_definitions(ParticleDelay PUBLIC
-    JUCE_WEB_BROWSER=0
+    JUCE_WEB_BROWSER=1
     JUCE_USE_CURL=0
     JUCE_VST3_CAN_REPLACE_VST2=0)
 

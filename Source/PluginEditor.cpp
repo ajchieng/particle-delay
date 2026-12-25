@@ -1,4 +1,5 @@
 #include "PluginEditor.h"
+#include <cstdlib>
 
 namespace
 {
@@ -271,7 +272,7 @@ void MeterView::paint (juce::Graphics& g)
 
 //==============================================================================
 ParticleDelayAudioProcessorEditor::ParticleDelayAudioProcessorEditor (ParticleDelayAudioProcessor& p)
-    : AudioProcessorEditor (&p), proc (p), particleView (p), thresholdMeter (p)
+    : AudioProcessorEditor (&p), proc (p), thresholdMeter (p)
 {
     setLookAndFeel (&lookAndFeel);
 
@@ -298,7 +299,17 @@ ParticleDelayAudioProcessorEditor::ParticleDelayAudioProcessorEditor (ParticleDe
     };
     addAndMakeVisible (helpButton);
 
-    addAndMakeVisible (particleView);
+    const auto* viewMode = std::getenv ("PD_PARTICLE_VIEW");
+    if (viewMode != nullptr && juce::String (viewMode) == "none")
+        particleView = std::make_unique<juce::Component>();   // benchmark baseline
+    else
+   #if JUCE_WEB_BROWSER
+    if (WebParticleView::isRequested())
+        particleView = std::make_unique<WebParticleView> (p);
+    else
+   #endif
+        particleView = std::make_unique<ParticleView> (p);
+    addAndMakeVisible (*particleView);
     addAndMakeVisible (thresholdMeter);
 
     helpPanel.onClose = [this] { helpPanel.setVisible (false); };
@@ -365,6 +376,27 @@ ParticleDelayAudioProcessorEditor::ParticleDelayAudioProcessorEditor (ParticleDe
     refreshHeaderButtonState();
 
     setSize (editorW, editorHeightFor (fieldExpanded, spaceExpanded));
+
+    // SPIKE benchmark hooks. Applied here, after the standalone host has restored
+    // its saved state: PD_BENCH_PARTICLES=n sets Particles, and PD_BENCH keeps the
+    // window on top so both particle views are measured while actually visible.
+    if (std::getenv ("PD_BENCH") != nullptr)
+    {
+        if (const auto* n = std::getenv ("PD_BENCH_PARTICLES"))
+            if (auto* param = proc.apvts.getParameter ("PARTICLES"))
+                param->setValueNotifyingHost (param->convertTo0to1 ((float) juce::String (n).getIntValue()));
+
+        juce::Component::SafePointer<juce::Component> safeThis (this);
+        juce::Timer::callAfterDelay (300, [safeThis]
+        {
+            if (safeThis != nullptr)
+                if (auto* top = safeThis->getTopLevelComponent())
+                {
+                    top->setAlwaysOnTop (true);
+                    top->toFront (false);
+                }
+        });
+    }
 }
 
 ParticleDelayAudioProcessorEditor::~ParticleDelayAudioProcessorEditor()
@@ -600,11 +632,11 @@ void ParticleDelayAudioProcessorEditor::resized()
     fieldArea = { x0, fieldTop, width, fieldHeaderH + canvasH };
     fieldDividerY = fieldArea.getBottom() + 6;
 
-    particleView.setVisible (fieldExpanded);
+    particleView->setVisible (fieldExpanded);
     if (fieldExpanded)
-        particleView.setBounds (x0, fieldTop + fieldHeaderH, width, canvasH);
+        particleView->setBounds (x0, fieldTop + fieldHeaderH, width, canvasH);
     else
-        particleView.setBounds ({});
+        particleView->setBounds ({});
 
     const int top = knobsTopFor (fieldExpanded);
     const int gap = knobGap;
