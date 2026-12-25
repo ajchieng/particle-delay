@@ -379,7 +379,8 @@ ParticleDelayAudioProcessorEditor::ParticleDelayAudioProcessorEditor (ParticleDe
 
     // SPIKE benchmark hooks. Applied here, after the standalone host has restored
     // its saved state: PD_BENCH_PARTICLES=n sets Particles, and PD_BENCH keeps the
-    // window on top so both particle views are measured while actually visible.
+    // window on top so both particle views are measured while actually visible
+    // (optionally placed with PD_WINDOW_POS=x,y).
     if (std::getenv ("PD_BENCH") != nullptr)
     {
         if (const auto* n = std::getenv ("PD_BENCH_PARTICLES"))
@@ -392,6 +393,13 @@ ParticleDelayAudioProcessorEditor::ParticleDelayAudioProcessorEditor (ParticleDe
             if (safeThis != nullptr)
                 if (auto* top = safeThis->getTopLevelComponent())
                 {
+                    // PD_WINDOW_POS=x,y places the window (for side-by-side comparisons).
+                    if (const auto* pos = std::getenv ("PD_WINDOW_POS"))
+                    {
+                        const auto xy = juce::StringArray::fromTokens (pos, ",", "");
+                        if (xy.size() == 2)
+                            top->setTopLeftPosition (xy[0].getIntValue(), xy[1].getIntValue());
+                    }
                     top->setAlwaysOnTop (true);
                     top->toFront (false);
                 }
