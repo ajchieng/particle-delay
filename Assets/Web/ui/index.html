@@ -1,0 +1,63 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=960, initial-scale=1, user-scalable=no">
+<title>Particle Delay</title>
+<link rel="stylesheet" href="app.css">
+</head>
+<body>
+<div class="app" id="app">
+  <header class="bar">
+    <h1>Particle Delay</h1>
+
+    <div class="presets">
+      <button class="icon-button" id="prevPreset" aria-label="Previous preset">‹</button>
+      <button class="preset-name" id="presetButton" aria-haspopup="listbox" aria-expanded="false">
+        <span id="presetName">Custom</span><span class="caret" aria-hidden="true">▼</span>
+      </button>
+      <button class="icon-button" id="nextPreset" aria-label="Next preset">›</button>
+      <div class="preset-menu" id="presetMenu" hidden>
+        <div class="preset-list" id="presetList" role="listbox" aria-label="Presets"></div>
+        <form class="save-row" id="saveForm">
+          <input id="saveName" placeholder="Save current as…" aria-label="New preset name" maxlength="64">
+          <button type="submit">Save</button>
+        </form>
+      </div>
+    </div>
+
+    <div class="bar-right">
+      <div class="ab" role="group" aria-label="Compare settings">
+        <button data-slot="0" aria-pressed="true">A</button>
+        <button data-slot="1" aria-pressed="false">B</button>
+      </div>
+      <label class="check"><input type="checkbox" id="bypass">Bypass</label>
+      <button class="text-button" id="initButton" title="Reset every control to its default">Init</button>
+      <button class="text-button link" id="helpButton">Help</button>
+    </div>
+  </header>
+
+  <section class="figure" aria-label="Particle field">
+    <canvas id="field" aria-hidden="true"></canvas>
+    <p class="field-empty" id="fieldEmpty">Play something. Each hit drops particles from the top, and every floor bounce inside the echo window is heard.</p>
+  </section>
+
+  <section class="window-strip">
+    <div class="strip-label" id="stripLabel">Echo window</div>
+    <canvas id="strip" role="img" aria-labelledby="stripLabel"></canvas>
+  </section>
+
+  <section class="controls" id="controls"></section>
+
+  <div class="help" id="help" hidden>
+    <header>
+      <h2>How Particle Delay works</h2>
+      <button class="text-button link" id="helpClose">Close</button>
+    </header>
+    <p>Every hit in the input is captured and drops a burst of particles. Each time a particle bounces on the floor, its captured hit replays: its left–right position sets the pan, its energy the level, and its speed the brightness. Only bounces inside the echo window are heard. Drag a value, Shift-drag for fine control, double-click to type, Alt-click to reset.</p>
+    <dl id="helpList"></dl>
+  </div>
+</div>
+<script type="module" src="app.js"></script>
+</body>
+</html>

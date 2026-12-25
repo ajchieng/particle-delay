@@ -1,4 +1,6 @@
 #include "PluginEditor.h"
+#include "BenchHooks.h"
+#include <cstdlib>
 
 namespace
 {
@@ -271,7 +273,7 @@ void MeterView::paint (juce::Graphics& g)
 
 //==============================================================================
 ParticleDelayAudioProcessorEditor::ParticleDelayAudioProcessorEditor (ParticleDelayAudioProcessor& p)
-    : AudioProcessorEditor (&p), proc (p), particleView (p), thresholdMeter (p)
+    : AudioProcessorEditor (&p), proc (p), thresholdMeter (p)
 {
     setLookAndFeel (&lookAndFeel);
 
@@ -298,7 +300,12 @@ ParticleDelayAudioProcessorEditor::ParticleDelayAudioProcessorEditor (ParticleDe
     };
     addAndMakeVisible (helpButton);
 
-    addAndMakeVisible (particleView);
+    const auto* viewMode = std::getenv ("PD_PARTICLE_VIEW");
+    if (viewMode != nullptr && juce::String (viewMode) == "none")
+        particleView = std::make_unique<juce::Component>();   // benchmark baseline
+    else
+        particleView = std::make_unique<ParticleView> (p);
+    addAndMakeVisible (*particleView);
     addAndMakeVisible (thresholdMeter);
 
     helpPanel.onClose = [this] { helpPanel.setVisible (false); };
@@ -365,6 +372,8 @@ ParticleDelayAudioProcessorEditor::ParticleDelayAudioProcessorEditor (ParticleDe
     refreshHeaderButtonState();
 
     setSize (editorW, editorHeightFor (fieldExpanded, spaceExpanded));
+
+    BenchHooks::apply (*this, proc);
 }
 
 ParticleDelayAudioProcessorEditor::~ParticleDelayAudioProcessorEditor()
@@ -600,11 +609,11 @@ void ParticleDelayAudioProcessorEditor::resized()
     fieldArea = { x0, fieldTop, width, fieldHeaderH + canvasH };
     fieldDividerY = fieldArea.getBottom() + 6;
 
-    particleView.setVisible (fieldExpanded);
+    particleView->setVisible (fieldExpanded);
     if (fieldExpanded)
-        particleView.setBounds (x0, fieldTop + fieldHeaderH, width, canvasH);
+        particleView->setBounds (x0, fieldTop + fieldHeaderH, width, canvasH);
     else
-        particleView.setBounds ({});
+        particleView->setBounds ({});
 
     const int top = knobsTopFor (fieldExpanded);
     const int gap = knobGap;

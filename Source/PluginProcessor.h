@@ -107,6 +107,12 @@ public:
         return inputLevel.load (std::memory_order_relaxed);
     }
 
+    // The echo window actually in use (after tempo sync) and the tempo it was
+    // derived from, published each block for the editor. Lock-free.
+    float getEffectiveDelayMinMs() const noexcept { return effectiveDelayMinMs.load (std::memory_order_relaxed); }
+    float getEffectiveDelayMaxMs() const noexcept { return effectiveDelayMaxMs.load (std::memory_order_relaxed); }
+    double getLastBpm() const noexcept            { return lastBpm.load (std::memory_order_relaxed); }
+
    #if defined (PARTICLEDELAY_ENABLE_TEST_HOOKS)
     int getActiveReplayVoiceCountForTests() const noexcept
     {
@@ -141,6 +147,15 @@ private:
 
     void triggerReplay (const EchoEvent& e, float smoothness);
     void clearEngine();
+
+    // SPIKE: synthetic hits for repeatable UI benchmarks. PD_BENCH_HITS=1 adds a
+    // 12 ms noise burst to the input every 450 ms. Output is silenced while
+    // PD_BENCH_HITS is set (see also PD_BENCH in the editor). Off unless the environment asks for it.
+    void injectBenchHits (juce::AudioBuffer<float>&, int numSamples);
+    bool benchHits = false;
+    int benchCountdown = 0;
+    int benchBurstPos = -1;
+    juce::Random benchRandom;
     void pushWetFinisherParameters();
     void retireSource (uint64_t sourceId);
     void removeReplayVoice (int index);
@@ -172,6 +187,9 @@ private:
 
     // Decaying input peak published for the editor's threshold meter.
     std::atomic<float> inputLevel { 0.0f };
+    std::atomic<float> effectiveDelayMinMs { 60.0f };
+    std::atomic<float> effectiveDelayMaxMs { 6000.0f };
+    std::atomic<double> lastBpm { 120.0 };
     float inputLevelEnv = 0.0f;
 
     // Fixed control rate for the particle physics. Lower = slower, more spaced-out

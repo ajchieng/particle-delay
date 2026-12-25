@@ -28,6 +28,7 @@ public:
         float x = 0.5f;
         float y = 0.5f;
         float energy = 0.0f;
+        float elapsedMs = 0.0f;   // time since the hit that spawned it (echo-window clock)
     };
 
     ParticleSystem();
@@ -137,6 +138,7 @@ private:
         std::atomic<float> x { 0.5f };
         std::atomic<float> y { 0.5f };
         std::atomic<float> energy { 0.0f };
+        std::atomic<float> elapsedMs { 0.0f };
     };
 
     // Build one centre-dropped particle (allocation-free: reuses a recycled slot

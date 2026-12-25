@@ -197,7 +197,8 @@ private:
     juce::TextButton compareAButton { "A" };
     juce::TextButton compareBButton { "B" };
     juce::TextButton bypassButton { "BYPASS" };
-    ParticleView     particleView;
+    // Native view by default; an empty component with PD_PARTICLE_VIEW=none (benchmark baseline).
+    std::unique_ptr<juce::Component> particleView;
     MeterView        thresholdMeter;
     HelpPanel        helpPanel;
 

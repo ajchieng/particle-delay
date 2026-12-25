@@ -51,7 +51,14 @@ juce_add_binary_data(ParticleDelayAssets
         Assets/Fonts/BarlowCondensed-Regular.ttf
         Assets/Fonts/BarlowCondensed-SemiBold.ttf
         # Pre-rendered knob frames; regenerate with Tools/render_knob_filmstrip.cpp.
-        Assets/Knobs/KnobFilmstrip.png)
+        Assets/Knobs/KnobFilmstrip.png
+        # Lab notebook editor page (WebEditor), served from BinaryData by filename.
+        Assets/Web/ui/index.html
+        Assets/Web/ui/app.css
+        Assets/Web/ui/app.js
+        Assets/Web/ui/bridge.js
+        Assets/Web/ui/field.js
+        Assets/Web/ui/controls.js)
 
 juce_add_plugin(ParticleDelay
     COMPANY_NAME            "Chieng"
@@ -66,6 +73,7 @@ juce_add_plugin(ParticleDelay
     NEEDS_MIDI_OUTPUT       FALSE
     IS_MIDI_EFFECT          FALSE
     EDITOR_WANTS_KEYBOARD_FOCUS FALSE
+    NEEDS_WEBVIEW2          TRUE        # Windows: the editor is a WebView2 page
     COPY_PLUGIN_AFTER_BUILD ${PARTICLEDELAY_COPY_AFTER_BUILD})  # see option above
 
 juce_generate_juce_header(ParticleDelay)
@@ -75,6 +83,7 @@ target_sources(ParticleDelay PRIVATE
     Source/PluginEditor.cpp
     Source/ParticleLookAndFeel.cpp
     Source/PresetManager.cpp
+    Source/WebEditor.cpp
     Source/DSP/CapturedHit.cpp
     Source/DSP/TransientDetector.cpp
     Source/DSP/ParticleSystem.cpp
@@ -83,7 +92,7 @@ target_sources(ParticleDelay PRIVATE
 target_include_directories(ParticleDelay PRIVATE Source)
 
 target_compile_definitions(ParticleDelay PUBLIC
-    JUCE_WEB_BROWSER=0
+    JUCE_WEB_BROWSER=1
     JUCE_USE_CURL=0
     JUCE_VST3_CAN_REPLACE_VST2=0)
 
