@@ -632,8 +632,9 @@ void ParticleDelayAudioProcessor::processBlock (juce::AudioBuffer<float>& buffer
 juce::AudioProcessorEditor* ParticleDelayAudioProcessor::createEditor()
 {
    #if JUCE_WEB_BROWSER
-    // The web editor is the default; PD_NATIVE_UI=1 opens the previous native one.
-    if (std::getenv ("PD_NATIVE_UI") == nullptr)
+    // The web editor is the default; PD_NATIVE_UI=1 opens the previous native one,
+    // and so does a machine with no usable web view (Windows without WebView2).
+    if (std::getenv ("PD_NATIVE_UI") == nullptr && WebEditor::isAvailable())
         return new WebEditor (*this);
    #endif
     return new ParticleDelayAudioProcessorEditor (*this);

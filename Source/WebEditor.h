@@ -40,6 +40,11 @@ public:
 
     void resized() override;
 
+    // False when this machine can't run the page: on Windows, when the WebView2
+    // Runtime is missing. JUCE would then fall back to the legacy IE control,
+    // which can't load the page, so the processor opens the native editor.
+    static bool isAvailable();
+
     static constexpr int defaultWidth  = 960;
     static constexpr int defaultHeight = 640;
 
@@ -47,6 +52,8 @@ private:
     using Completion = juce::WebBrowserComponent::NativeFunctionCompletion;
     using Args = juce::Array<juce::var>;
 
+    // Backend choice only; shared by makeOptions() and isAvailable().
+    static juce::WebBrowserComponent::Options backendOptions();
     juce::WebBrowserComponent::Options makeOptions();
     static std::optional<juce::WebBrowserComponent::Resource> getResource (const juce::String& path);
 

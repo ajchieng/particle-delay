@@ -105,19 +105,31 @@ void WebEditor::resized()
 }
 
 //==============================================================================
+juce::WebBrowserComponent::Options WebEditor::backendOptions()
+{
+    return juce::WebBrowserComponent::Options{}
+          #if JUCE_WINDOWS
+           .withBackend (juce::WebBrowserComponent::Options::Backend::webview2)
+           .withWinWebView2Options (juce::WebBrowserComponent::Options::WinWebView2{}
+               .withUserDataFolder (juce::File::getSpecialLocation (juce::File::tempDirectory)
+                                        .getChildFile ("ParticleDelayWebView")))
+          #endif
+           ;
+}
+
+bool WebEditor::isAvailable()
+{
+    // On Windows this tries to create a WebView2 environment, so it fails
+    // exactly when the runtime is missing. Other platforms always pass.
+    return juce::WebBrowserComponent::areOptionsSupported (backendOptions());
+}
+
 juce::WebBrowserComponent::Options WebEditor::makeOptions()
 {
-    auto options = juce::WebBrowserComponent::Options{}
+    auto options = backendOptions()
                        .withNativeIntegrationEnabled()
                        .withInitialisationData ("selftest", std::getenv ("PD_UI_SELFTEST") != nullptr)
-                       .withResourceProvider ([] (const juce::String& path) { return getResource (path); })
-                      #if JUCE_WINDOWS
-                       .withBackend (juce::WebBrowserComponent::Options::Backend::webview2)
-                       .withWinWebView2Options (juce::WebBrowserComponent::Options::WinWebView2{}
-                           .withUserDataFolder (juce::File::getSpecialLocation (juce::File::tempDirectory)
-                                                    .getChildFile ("ParticleDelayWebView")))
-                      #endif
-                       ;
+                       .withResourceProvider ([] (const juce::String& path) { return getResource (path); });
 
     // PD_UI_LOG=1 prints every bridge call and page error to stderr (debugging).
     const bool log = std::getenv ("PD_UI_LOG") != nullptr;
