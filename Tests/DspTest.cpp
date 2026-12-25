@@ -628,6 +628,30 @@ int main()
         check (std::abs (decay->convertFrom0to1 (decay->getValueForText ("0.99")) - 0.99f) < 0.0005f,
                "Decay still accepts a raw factor typed in");
         std::printf ("    (Decay 0.995 shows as \"%s\")\n", decayText.toRawUTF8());
+
+        // pluginval's state-restore check: hosts may push non-0/1 normalised values
+        // to bool parameters. AudioParameterBool keeps that raw value, while APVTS
+        // snaps its copy to 0/1, so a restore must still reset the parameter.
+        auto* minSync = processor.apvts.getParameter ("DELAY_MIN_SYNC");
+        minSync->setValueNotifyingHost (0.3f);    // reads as off
+        juce::MemoryBlock boolState;
+        processor.getStateInformation (boolState);
+        minSync->setValueNotifyingHost (0.141256f);   // still off, different raw value
+        processor.setStateInformation (boolState.getData(), (int) boolState.getSize());
+        check (minSync->getValue() == 0.0f,
+               "restoring state resets a bool parameter's raw value to exactly 0/1");
+
+        bool allRestored = true;
+        for (auto* param : processor.getParameters())
+        {
+            auto* ranged = dynamic_cast<juce::RangedAudioParameter*> (param);
+            if (ranged == nullptr)
+                continue;
+            const float stateValue = ranged->convertTo0to1 (
+                processor.apvts.getRawParameterValue (ranged->getParameterID())->load());
+            allRestored = allRestored && std::abs (ranged->getValue() - stateValue) < 1.0e-4f;
+        }
+        check (allRestored, "after a restore every parameter matches the saved state");
     }
 
     std::printf ("Processor high-rate stress:\n");

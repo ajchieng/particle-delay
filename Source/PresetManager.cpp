@@ -192,12 +192,26 @@ bool PresetManager::loadUserPreset (const juce::String& name)
             auto tree = juce::ValueTree::fromXml (*xml);
             migrateState (tree);
             apvts.replaceState (tree);
+            syncParametersToState (proc, apvts);
             return true;
         }
     return false;
 }
 
 //==============================================================================
+void PresetManager::syncParametersToState (juce::AudioProcessor& processor,
+                                           juce::AudioProcessorValueTreeState& state)
+{
+    for (auto* param : processor.getParameters())
+        if (auto* ranged = dynamic_cast<juce::RangedAudioParameter*> (param))
+            if (auto* stored = state.getRawParameterValue (ranged->getParameterID()))
+            {
+                const float target = ranged->convertTo0to1 (stored->load());
+                if (! juce::approximatelyEqual (ranged->getValue(), target))
+                    ranged->setValueNotifyingHost (target);
+            }
+}
+
 void PresetManager::migrateState (juce::ValueTree& state)
 {
     // APVTS stores each parameter as a <PARAM id="..." value="..."/> child.

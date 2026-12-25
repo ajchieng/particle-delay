@@ -607,6 +607,7 @@ void ParticleDelayAudioProcessor::setStateInformation (const void* data, int siz
             auto state = juce::ValueTree::fromXml (*xml);
             PresetManager::migrateState (state);
             apvts.replaceState (state);
+            PresetManager::syncParametersToState (*this, apvts);
         }
 }
 

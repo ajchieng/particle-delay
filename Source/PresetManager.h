@@ -35,6 +35,13 @@ public:
     // processor's setStateInformation.
     static void migrateState (juce::ValueTree& state);
 
+    // Call after apvts.replaceState(). APVTS skips a parameter whose snapped
+    // value already matches the restored one, but a bool parameter can still
+    // hold a raw in-between value a host pushed (e.g. 0.14, which reads as off).
+    // This sets every parameter that differs from the restored state.
+    static void syncParametersToState (juce::AudioProcessor& processor,
+                                       juce::AudioProcessorValueTreeState& state);
+
     // Stored on the state root so future releases can migrate old sessions.
     // Version 2 = 1.0 parameter set (Threshold in dB, no legacy Sync).
     static constexpr const char* stateVersionProperty = "pdStateVersion";
