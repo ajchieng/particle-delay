@@ -102,22 +102,50 @@ const mock = (() => {
   const snap = (p, v) => (p.type === "float" ? v : Math.round(v * (p.steps - 1)) / (p.steps - 1));
   const set = (id, v) => { const p = params.get(id); if (!p) return; p.value = snap(p, Math.min(1, Math.max(0, v))); emit("param", asVar(p)); };
 
+  // Presets: names only (loading one changes no values); "edited" compares the
+  // controls with what they were when the preset was picked, as the plugin does.
   const presetNames = ["Default", "Ping-pong rain", "Snare scatter", "Long settle"];
+  const userNames = ["My cloud"];
   let current = "f:0";
-  const presets = () => ({ list: presetNames.map((name, i) => ({ key: "f:" + i, name, user: false })), current, currentName: presetNames[+current.slice(2)] || "", compare: 0 });
+  let reference = null;
+  let compareSlot = 0;
+  const snapshot = () => new Map([...params.values()].map((p) => [p.id, p.value]));
+  const isModified = () => !!current && !!reference && [...params.values()].some((p) => p.id !== "BYPASS" && Math.abs(p.value - reference.get(p.id)) > 1e-4);
+  const choose = (key) => { current = key; reference = key ? snapshot() : null; };
+  const nameOf = (key) => (key.startsWith("u:") ? key.slice(2) : presetNames[+key.slice(2)] || "");
+  const presets = () => ({
+    list: [...presetNames.map((name, i) => ({ key: "f:" + i, name, user: false })), ...userNames.map((name) => ({ key: "u:" + name, name, user: true }))],
+    current, currentName: current ? nameOf(current) : "", modified: isModified(), compare: compareSlot,
+  });
+  let lastModified = false;
+  listeners.set("param", [() => { const m = isModified(); if (m !== lastModified) { lastModified = m; emit("presets", presets()); } }]);
+  const keys = () => presets().list.map((p) => p.key);
 
   const handlers = {
-    getState: () => ({ params: [...params.values()].map(asVar), presets: presets() }),
+    getState: () => { if (current && !reference) choose(current); return { params: [...params.values()].map(asVar), presets: presets(), dropHeight: 0.5 }; },
     beginGesture: () => null, endGesture: () => null,
     setValue: ([id, v]) => set(id, v),
     setValueOnce: ([id, v]) => set(id, v),
     setText: ([id, text]) => { const p = params.get(id); const n = parseFloat(String(text).replace(/[^0-9.\-]/g, "")); if (!p || isNaN(n)) return false; set(id, toNormalised(p, /%/.test(textOf(p)) ? n / 100 : n)); return true; },
     resetParam: ([id]) => { const p = params.get(id); if (p) set(id, p.def); },
-    loadPreset: ([key]) => { current = key; return presets(); },
-    stepPreset: ([d]) => { current = "f:" + Math.max(0, Math.min(presetNames.length - 1, +current.slice(2) + d)); return presets(); },
-    savePreset: () => ({ ...presets(), saved: true }),
-    resetAll: () => { for (const p of params.values()) set(p.id, p.def); current = ""; return presets(); },
-    compare: () => presets(),
+    loadPreset: ([key]) => { choose(key); return presets(); },
+    stepPreset: ([d]) => { const k = keys(); const i = k.indexOf(current); choose(k[Math.max(0, Math.min(k.length - 1, (i < 0 ? (d > 0 ? -1 : 0) : i) + d))]); return presets(); },
+    savePreset: ([name, overwrite]) => {
+      if (userNames.includes(name) && !overwrite) return { ...presets(), saved: false, exists: true };
+      if (!userNames.includes(name)) userNames.push(name);
+      userNames.sort();
+      choose("u:" + name);
+      return { ...presets(), saved: true, exists: false };
+    },
+    deletePreset: ([key]) => {
+      const i = userNames.indexOf(key.slice(2));
+      if (!key.startsWith("u:") || i < 0) return { ...presets(), deleted: false };
+      userNames.splice(i, 1);
+      if (current === key) choose("");
+      return { ...presets(), deleted: true };
+    },
+    resetAll: () => { for (const p of params.values()) set(p.id, p.def); choose(""); return presets(); },
+    compare: ([slot]) => { compareSlot = slot; return presets(); },
   };
 
   // Toy simulation so the field has something to draw: hits every 700 ms.
@@ -126,7 +154,7 @@ const mock = (() => {
   setInterval(() => {
     t += 1000 / 60;
     if (Math.round(t) % 700 < 17)
-      for (let i = 0; i < 8; i++) sim.push({ x: 0.5 + (Math.random() - 0.5) * 0.04, y: 0, vx: (Math.random() - 0.5) * 0.006, vy: 0, e: 1, age: 0 });
+      for (let i = 0; i < 8; i++) sim.push({ x: 0.5 + (Math.random() - 0.5) * 0.04, y: 0.5, vx: (Math.random() - 0.5) * 0.006, vy: 0, e: 1, age: 0 });
     for (const p of sim) {
       p.vy += 0.0011; p.x += p.vx; p.y += p.vy; p.e *= 0.995; p.age += 1000 / 60;
       if (p.y >= 1) { p.y = 1; p.vy *= -0.72; if (Math.abs(p.vy) < 0.004) p.e = 0; }

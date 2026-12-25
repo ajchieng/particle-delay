@@ -50,13 +50,15 @@ being scattered.
 - **ParticleSystem** — advances particle physics at a fixed **250 Hz control
   rate** (independent of the host sample rate). The timing mode determines the
   first fall time; bounce/scatter/decay shape later motion. Floor contacts emit
-  `EchoEvent`s.
+  `EchoEvent`s. Each contact's time is interpolated inside its tick and measured
+  from the hit's own sample, so echoes keep a fixed distance from the hit
+  instead of snapping to the 4 ms tick grid (Tempo mode lands on the note value).
 - **CapturedHitBank** — adaptively records 80 ms up to the selected maximum,
   trims a decayed tail after 20 ms of silence, and keeps up to 16 hits separate.
 - **Delay sync** — independent buttons for Delay Min and Delay Max convert
   musical note divisions to milliseconds using the host BPM.
-- **Replay voices** — each audible bounce starts at the beginning of its own
-  captured stereo hit. Adjustable fades, overlap normalization, and a linked
+- **Replay voices** — each audible bounce starts, on its exact sample, at the
+  beginning of its own captured stereo hit. Adjustable fades, overlap normalization, and a linked
   -1 dB limiter keep dense clouds controlled.
 
 The audio thread does no allocation, locking, or I/O: capture, particle, and replay stores
@@ -180,7 +182,11 @@ the `SignTool` lines so the installer and uninstaller are signed too.
 
 ## Starting points / presets
 
-The factory preset menu includes practical starting points for common sources:
+The factory preset menu includes practical starting points for common sources.
+The current preset (marked "edited" once a control moves off it) and both A/B
+compare slots are saved with the host session, so they survive closing the
+plugin window and reopening the project. User presets can be replaced (after a
+confirmation) or deleted (to the trash) from the same menu.
 
 | Preset | Use |
 |--------|-----|

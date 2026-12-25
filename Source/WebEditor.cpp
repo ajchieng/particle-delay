@@ -82,8 +82,6 @@ WebEditor::WebEditor (ParticleDelayAudioProcessor& p)
         attachments.push_back (std::move (attachment));
     }
 
-    compareStates[0] = proc.apvts.copyState();
-    compareStates[1] = proc.apvts.copyState();
 
     addAndMakeVisible (browser);
     setSize (defaultWidth, defaultHeight);
@@ -218,22 +216,29 @@ juce::WebBrowserComponent::Options WebEditor::makeOptions()
         return juce::var();
     });
 
-    add ("loadPreset", [this] (const Args& a) { loadPreset (a[0].toString()); return presetsAsVar(); });
-    add ("stepPreset", [this] (const Args& a) { stepPreset ((int) a[0]); return presetsAsVar(); });
+    add ("loadPreset", [this] (const Args& a) { proc.presetManager.loadPreset (a[0].toString()); return presetsAsVar(); });
+    add ("stepPreset", [this] (const Args& a) { proc.presetManager.stepPreset ((int) a[0]); return presetsAsVar(); });
     add ("savePreset", [this] (const Args& a)
     {
-        const bool ok = savePreset (a[0].toString().trim());
+        const auto outcome = proc.presetManager.saveUserPreset (a[0].toString(), (bool) a[1]);
         auto result = presetsAsVar();
-        if (auto* obj = result.getDynamicObject()) obj->setProperty ("saved", ok);
+        if (auto* obj = result.getDynamicObject())
+        {
+            obj->setProperty ("saved", outcome == PresetManager::SaveResult::saved);
+            obj->setProperty ("exists", outcome == PresetManager::SaveResult::exists);
+        }
         return result;
     });
-    add ("resetAll", [this] (const Args&)
+    add ("deletePreset", [this] (const Args& a)
     {
-        proc.resetToDefaults();
-        currentPresetKey = {};
-        return presetsAsVar();
+        const auto key = a[0].toString();
+        const bool ok = key.startsWith ("u:") && proc.presetManager.deleteUserPreset (key.substring (2));
+        auto result = presetsAsVar();
+        if (auto* obj = result.getDynamicObject()) obj->setProperty ("deleted", ok);
+        return result;
     });
-    add ("compare", [this] (const Args& a) { switchCompareSlot ((int) a[0]); return presetsAsVar(); });
+    add ("resetAll", [this] (const Args&) { proc.resetToDefaults(); return presetsAsVar(); });
+    add ("compare", [this] (const Args& a) { proc.presetManager.switchCompareSlot ((int) a[0]); return presetsAsVar(); });
 
     return options;
 }
@@ -275,6 +280,13 @@ void WebEditor::timerCallback()
 {
     if (! pageReady)
         return;
+
+    // Preset changes the page didn't ask for: a host program change, a restored
+    // session, or a control moving off (or back onto) the current preset.
+    const auto presetVersion = proc.presetManager.getSelectionVersion();
+    const bool presetModified = proc.presetManager.isCurrentPresetModified();
+    if (presetVersion != lastPresetVersion || presetModified != lastPresetModified)
+        browser.emitEventIfBrowserIsVisible ("presets", presetsAsVar());
 
     const int count = proc.getParticleSnapshot (dots.data(), (int) dots.size());
     const float levelDb = juce::Decibels::gainToDecibels (proc.getInputLevel(), -100.0f);
@@ -360,6 +372,9 @@ juce::var WebEditor::stateAsVar()
     auto* obj = new juce::DynamicObject();
     obj->setProperty ("params", params);
     obj->setProperty ("presets", presetsAsVar());
+    // Particles are dropped from this height (0 top .. 1 floor) and never rise
+    // above it, so the page scales its field to [dropHeight, 1].
+    obj->setProperty ("dropHeight", ParticleSystem::spawnHeight);
     return juce::var (obj);
 }
 
@@ -367,7 +382,6 @@ juce::var WebEditor::presetsAsVar()
 {
     auto& pm = proc.presetManager;
     juce::Array<juce::var> list;
-    juce::String currentName;
 
     auto addEntry = [&] (const juce::String& key, const juce::String& name, bool user)
     {
@@ -376,8 +390,6 @@ juce::var WebEditor::presetsAsVar()
         entry->setProperty ("name", name);
         entry->setProperty ("user", user);
         list.add (juce::var (entry));
-        if (key == currentPresetKey)
-            currentName = name;
     };
 
     for (int i = 0; i < pm.getNumFactoryPresets(); ++i)
@@ -385,74 +397,17 @@ juce::var WebEditor::presetsAsVar()
     for (const auto& name : pm.getUserPresetNames())
         addEntry ("u:" + name, name, true);
 
+    // Remember what the page now knows, so the timer only sends changes.
+    lastPresetVersion = pm.getSelectionVersion();
+    lastPresetModified = pm.isCurrentPresetModified();
+
     auto* obj = new juce::DynamicObject();
     obj->setProperty ("list", list);
-    obj->setProperty ("current", currentPresetKey);
-    obj->setProperty ("currentName", currentName);
-    obj->setProperty ("compare", activeCompareSlot);
+    obj->setProperty ("current", pm.getCurrentPresetKey());
+    obj->setProperty ("currentName", pm.getCurrentPresetName());
+    obj->setProperty ("modified", lastPresetModified);
+    obj->setProperty ("compare", pm.getCompareSlot());
     return juce::var (obj);
-}
-
-void WebEditor::loadPreset (const juce::String& key)
-{
-    if (key.startsWith ("f:"))
-    {
-        const int index = key.substring (2).getIntValue();
-        if (index < 0 || index >= proc.presetManager.getNumFactoryPresets())
-            return;
-        proc.setCurrentProgram (index);   // routes through the host program interface
-    }
-    else if (key.startsWith ("u:"))
-    {
-        if (! proc.presetManager.loadUserPreset (key.substring (2)))
-            return;
-    }
-    else
-    {
-        return;
-    }
-
-    currentPresetKey = key;
-}
-
-void WebEditor::stepPreset (int delta)
-{
-    juce::StringArray keys;
-    for (int i = 0; i < proc.presetManager.getNumFactoryPresets(); ++i)
-        keys.add ("f:" + juce::String (i));
-    for (const auto& name : proc.presetManager.getUserPresetNames())
-        keys.add ("u:" + name);
-
-    if (keys.isEmpty())
-        return;
-
-    int pos = keys.indexOf (currentPresetKey);
-    if (pos < 0)
-        pos = delta > 0 ? -1 : 0;
-
-    loadPreset (keys[juce::jlimit (0, keys.size() - 1, pos + delta)]);
-}
-
-bool WebEditor::savePreset (const juce::String& name)
-{
-    if (name.isEmpty() || ! proc.presetManager.saveUserPreset (name))
-        return false;
-
-    currentPresetKey = "u:" + name;
-    return true;
-}
-
-void WebEditor::switchCompareSlot (int slot)
-{
-    slot = juce::jlimit (0, 1, slot);
-    if (slot == activeCompareSlot)
-        return;
-
-    compareStates[(size_t) activeCompareSlot] = proc.apvts.copyState();
-    activeCompareSlot = slot;
-
-    if (compareStates[(size_t) slot].isValid())
-        proc.apvts.replaceState (compareStates[(size_t) slot].createCopy());
 }
 
 #endif

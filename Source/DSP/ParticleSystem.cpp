@@ -28,7 +28,8 @@ void ParticleSystem::reset()
     snapshotCount.store (0, std::memory_order_release);
 }
 
-void ParticleSystem::triggerBurst (int count, float scatter, uint64_t sourceId)
+void ParticleSystem::triggerBurst (int count, float scatter, uint64_t sourceId,
+                                   double onsetSample)
 {
     if (sourceId == 0)
         return;
@@ -40,8 +41,11 @@ void ParticleSystem::triggerBurst (int count, float scatter, uint64_t sourceId)
     burst.sourceId = sourceId;
     burst.remaining = juce::jlimit (1, maxParticles, count);
     burst.scatter = juce::jlimit (0.0f, 1.0f, scatter);
-    // Seed the timer at one interval so the first particle drops on the next tick.
+    burst.onsetSample = onsetSample;
+    // Seed the timer at one interval so the first particle drops on the next tick,
+    // and start the clock burstLeadTicks ahead of the hit (see the header).
     burst.releaseTimer = releaseIntervalTicks (burst.scatter);
+    burst.elapsedTicks = burstLeadTicks;
     pendingBursts.push_back (burst);
 }
 
@@ -86,6 +90,7 @@ void ParticleSystem::releaseOne (const PendingBurst& burst)
     // update() increments the particle during this tick, so start one tick
     // behind the burst clock to keep both elapsed times aligned.
     p.elapsedTicks  = (float) juce::jmax (0.0, burst.elapsedTicks - 1.0);
+    p.onsetSample   = burst.onsetSample;
     p.alive         = true;
 
     if ((int) particles.size() < maxParticles)
@@ -163,6 +168,7 @@ void ParticleSystem::update (float gravity,
         p.vx = juce::jlimit (-0.5f, 0.5f, p.vx);
         p.vy = juce::jlimit (-0.5f, 0.5f, p.vy);
 
+        const float yBefore = p.y;
         p.x += p.vx;
         p.y += p.vy;
 
@@ -181,10 +187,18 @@ void ParticleSystem::update (float gravity,
         // Floor (y = 1): the only collision that bounces and fires an echo.
         if (p.y >= 1.0f)
         {
+            // Where in this tick the floor was crossed (0 = its start, 1 = its
+            // end), so the echo time is not rounded to the tick.
+            const float travelled = p.y - yBefore;
+            const float fraction = travelled > 0.0f
+                ? juce::jlimit (0.0f, 1.0f, (1.0f - yBefore) / travelled)
+                : 1.0f;
+            const double crossingTicks = (double) p.elapsedTicks - 1.0 + (double) fraction;
+
             p.y = 1.0f;
 
             const float impactSpeed = std::abs (p.vy);
-            createEchoEvent (p, impactSpeed, delayMinMs, delayMaxMs, echoEvents);
+            createEchoEvent (p, impactSpeed, crossingTicks, delayMinMs, delayMaxMs, echoEvents);
 
             p.vy     = -p.vy * effBounce;   // reflect upward, losing energy
             p.energy *= effBounce;
@@ -223,6 +237,7 @@ void ParticleSystem::update (float gravity,
 
 void ParticleSystem::createEchoEvent (const Particle& p,
                                       float impactSpeed,
+                                      double crossingTicks,
                                       float delayMinMs,
                                       float delayMaxMs,
                                       std::vector<EchoEvent>& out) const
@@ -233,7 +248,8 @@ void ParticleSystem::createEchoEvent (const Particle& p,
 
     const float windowStart = juce::jmin (delayMinMs, delayMaxMs);
     const float windowEnd = juce::jmax (delayMinMs, delayMaxMs);
-    const float elapsedMs = p.elapsedTicks * 1000.0f / (float) controlRateHz;
+    const double elapsedSeconds = crossingTicks / controlRateHz;
+    const float elapsedMs = (float) (elapsedSeconds * 1000.0);
     if (elapsedMs < windowStart || elapsedMs > windowEnd)
         return;
 
@@ -241,6 +257,7 @@ void ParticleSystem::createEchoEvent (const Particle& p,
     e.sourceId = p.sourceId;
     e.pan = juce::jlimit (0.0f, 1.0f, p.x);
     e.elapsedMs = elapsedMs;
+    e.startSample = p.onsetSample + elapsedSeconds * sampleRate;
 
     e.gain = juce::jlimit (0.0f, 1.0f, p.energy);
 

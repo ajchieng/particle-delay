@@ -1,5 +1,6 @@
 #include "PresetManager.h"
 #include <array>
+#include <cmath>
 #include <utility>
 
 PresetManager::PresetManager (juce::AudioProcessor& processor,
@@ -143,6 +144,8 @@ void PresetManager::applyFactoryPreset (int index)
     for (const auto& [id, value] : presets[(size_t) index].values)
         if (auto* param = apvts.getParameter (id))
             param->setValueNotifyingHost (param->convertTo0to1 (value));
+
+    setCurrentPreset ("f:" + juce::String (index));
 }
 
 //==============================================================================
@@ -152,6 +155,11 @@ juce::File PresetManager::presetDirectory()
         .getChildFile ("Chieng")
         .getChildFile ("Particle Delay")
         .getChildFile ("Presets");
+}
+
+juce::String PresetManager::userPresetFileName (const juce::String& name)
+{
+    return juce::File::createLegalFileName (name.trim()).trim();
 }
 
 juce::StringArray PresetManager::getUserPresetNames() const
@@ -165,25 +173,32 @@ juce::StringArray PresetManager::getUserPresetNames() const
     return names;
 }
 
-bool PresetManager::saveUserPreset (const juce::String& name)
+PresetManager::SaveResult PresetManager::saveUserPreset (const juce::String& name, bool overwrite)
 {
-    const auto trimmed = name.trim();
-    if (trimmed.isEmpty())
-        return false;
+    const auto fileName = userPresetFileName (name);
+    if (fileName.isEmpty())
+        return SaveResult::failed;
 
     auto dir = presetDirectory();
     dir.createDirectory();
-    auto file = dir.getChildFile (juce::File::createLegalFileName (trimmed) + ".xml");
+    auto file = dir.getChildFile (fileName + ".xml");
+    if (! overwrite && file.existsAsFile())
+        return SaveResult::exists;
 
-    if (auto xml = apvts.copyState().createXml())
-        return file.replaceWithText (xml->toString());
-    return false;
+    const auto state = apvts.copyState();
+    const auto xml = state.createXml();
+    if (xml == nullptr || ! file.replaceWithText (xml->toString()))
+        return SaveResult::failed;
+
+    setCurrentPreset ("u:" + fileName, referenceValuesFor (state));
+    return SaveResult::saved;
 }
 
 bool PresetManager::loadUserPreset (const juce::String& name)
 {
-    auto file = presetDirectory().getChildFile (juce::File::createLegalFileName (name) + ".xml");
-    if (! file.existsAsFile())
+    const auto fileName = userPresetFileName (name);
+    auto file = presetDirectory().getChildFile (fileName + ".xml");
+    if (fileName.isEmpty() || ! file.existsAsFile())
         return false;
 
     if (auto xml = juce::XmlDocument::parse (file))
@@ -191,11 +206,303 @@ bool PresetManager::loadUserPreset (const juce::String& name)
         {
             auto tree = juce::ValueTree::fromXml (*xml);
             migrateState (tree);
-            apvts.replaceState (tree);
-            syncParametersToState (proc, apvts);
+            // Before restoring: the APVTS adopts 'tree' and later edits change it.
+            auto reference = referenceValuesFor (tree);
+            restoreState (tree);
+            setCurrentPreset ("u:" + fileName, std::move (reference));
             return true;
         }
     return false;
+}
+
+bool PresetManager::deleteUserPreset (const juce::String& name)
+{
+    const auto fileName = userPresetFileName (name);
+    auto file = presetDirectory().getChildFile (fileName + ".xml");
+    if (fileName.isEmpty() || ! file.existsAsFile())
+        return false;
+
+    // The trash keeps it recoverable; some sandboxed hosts refuse that.
+    if (! file.moveToTrash() && ! file.deleteFile())
+        return false;
+
+    if (getCurrentPresetKey() == "u:" + fileName)
+        clearCurrentPreset();
+    return true;
+}
+
+//==============================================================================
+juce::StringArray PresetManager::allPresetKeys() const
+{
+    juce::StringArray keys;
+    for (int i = 0; i < getNumFactoryPresets(); ++i)
+        keys.add ("f:" + juce::String (i));
+    for (const auto& name : getUserPresetNames())
+        keys.add ("u:" + name);
+    return keys;
+}
+
+bool PresetManager::loadPreset (const juce::String& key)
+{
+    if (key.startsWith ("f:"))
+    {
+        const int index = key.substring (2).getIntValue();
+        if (index < 0 || index >= getNumFactoryPresets())
+            return false;
+        applyFactoryPreset (index);
+        return true;
+    }
+
+    if (key.startsWith ("u:"))
+        return loadUserPreset (key.substring (2));
+
+    return false;
+}
+
+bool PresetManager::stepPreset (int delta)
+{
+    const auto keys = allPresetKeys();
+    if (keys.isEmpty())
+        return false;
+
+    int pos = keys.indexOf (getCurrentPresetKey());
+    if (pos < 0)
+        pos = delta > 0 ? -1 : 0;   // step into the list from "Custom"
+
+    return loadPreset (keys[juce::jlimit (0, keys.size() - 1, pos + delta)]);
+}
+
+void PresetManager::clearCurrentPreset()
+{
+    setCurrentPreset ({}, {});
+}
+
+juce::String PresetManager::getCurrentPresetKey() const
+{
+    const juce::ScopedLock sl (selectionLock);
+    return currentKey;
+}
+
+juce::String PresetManager::getCurrentPresetName() const
+{
+    const auto key = getCurrentPresetKey();
+    if (key.startsWith ("f:"))
+        return getFactoryPresetName (key.substring (2).getIntValue());
+    if (key.startsWith ("u:"))
+        return key.substring (2);
+    return {};
+}
+
+int PresetManager::getCurrentFactoryIndex() const
+{
+    const auto key = getCurrentPresetKey();
+    return key.startsWith ("f:") ? key.substring (2).getIntValue() : -1;
+}
+
+bool PresetManager::isCurrentPresetModified() const
+{
+    const juce::ScopedLock sl (selectionLock);
+    if (currentKey.isEmpty())
+        return false;
+
+    const auto& params = proc.getParameters();
+    if (currentReference.size() != (size_t) params.size())
+        return false;
+
+    const auto* bypass = proc.getBypassParameter();
+    for (int i = 0; i < params.size(); ++i)
+        if (params[i] != bypass
+            && std::abs (params[i]->getValue() - currentReference[(size_t) i]) > 1.0e-4f)
+            return true;
+
+    return false;
+}
+
+std::vector<float> PresetManager::referenceValuesFor (const juce::String& key) const
+{
+    if (key.startsWith ("f:"))
+    {
+        const int index = key.substring (2).getIntValue();
+        const auto& presets = factoryPresets();
+        if (index < 0 || index >= (int) presets.size())
+            return {};
+
+        std::vector<float> values;
+        for (auto* param : proc.getParameters())
+        {
+            float value = param->getDefaultValue();
+            if (auto* ranged = dynamic_cast<juce::RangedAudioParameter*> (param))
+            {
+                const auto& overrides = presets[(size_t) index].values;
+                const auto it = overrides.find (ranged->getParameterID());
+                if (it != overrides.end())
+                    value = ranged->convertTo0to1 (ranged->getNormalisableRange().snapToLegalValue (it->second));
+            }
+            values.push_back (value);
+        }
+        return values;
+    }
+
+    if (key.startsWith ("u:"))
+    {
+        const auto file = presetDirectory().getChildFile (userPresetFileName (key.substring (2)) + ".xml");
+        if (auto xml = juce::XmlDocument::parse (file))
+            if (xml->hasTagName (apvts.state.getType()))
+            {
+                auto tree = juce::ValueTree::fromXml (*xml);
+                migrateState (tree);
+                return referenceValuesFor (tree);
+            }
+    }
+
+    return {};
+}
+
+std::vector<float> PresetManager::referenceValuesFor (const juce::ValueTree& state) const
+{
+    std::vector<float> values;
+    for (auto* param : proc.getParameters())
+    {
+        float value = param->getDefaultValue();
+        if (auto* ranged = dynamic_cast<juce::RangedAudioParameter*> (param))
+        {
+            const auto child = state.getChildWithProperty ("id", ranged->getParameterID());
+            if (child.hasProperty ("value"))
+                value = ranged->convertTo0to1 (ranged->getNormalisableRange()
+                                                   .snapToLegalValue ((float) child.getProperty ("value")));
+        }
+        values.push_back (value);
+    }
+    return values;
+}
+
+void PresetManager::setCurrentPreset (const juce::String& key, std::vector<float> reference)
+{
+    {
+        const juce::ScopedLock sl (selectionLock);
+        currentKey = reference.empty() ? juce::String() : key;
+        currentReference = std::move (reference);
+    }
+    ++selectionVersion;
+}
+
+void PresetManager::setCurrentPreset (const juce::String& key)
+{
+    setCurrentPreset (key, key.isEmpty() ? std::vector<float>() : referenceValuesFor (key));
+}
+
+void PresetManager::restoreState (juce::ValueTree state)
+{
+    apvts.replaceState (state);
+    syncParametersToState (proc, apvts);
+}
+
+//==============================================================================
+int PresetManager::getCompareSlot() const
+{
+    const juce::ScopedLock sl (selectionLock);
+    return activeCompareSlot;
+}
+
+void PresetManager::switchCompareSlot (int slot)
+{
+    slot = juce::jlimit (0, 1, slot);
+    const auto current = apvts.copyState();
+
+    juce::ValueTree target;
+    juce::String targetKey;
+    {
+        const juce::ScopedLock sl (selectionLock);
+        if (slot == activeCompareSlot)
+            return;
+
+        compareSlots[(size_t) activeCompareSlot] = { current, currentKey };
+        activeCompareSlot = slot;
+        target = compareSlots[(size_t) slot].state;
+        targetKey = compareSlots[(size_t) slot].presetKey;
+    }
+
+    // A slot's first use starts it as a copy of the other: nothing to restore.
+    if (target.isValid())
+    {
+        restoreState (target.createCopy());
+        setCurrentPreset (targetKey);
+    }
+    else
+    {
+        ++selectionVersion;
+    }
+}
+
+//==============================================================================
+namespace
+{
+    const juce::Identifier sessionType { "PRESET_SESSION" };
+    const juce::Identifier compareSlotType { "COMPARE_SLOT" };
+}
+
+void PresetManager::writeSessionState (juce::ValueTree& root) const
+{
+    juce::ValueTree session (sessionType);
+
+    const juce::ScopedLock sl (selectionLock);
+    session.setProperty ("key", currentKey, nullptr);
+    session.setProperty ("slot", activeCompareSlot, nullptr);
+
+    for (int i = 0; i < (int) compareSlots.size(); ++i)
+    {
+        const auto& stored = compareSlots[(size_t) i];
+        if (i == activeCompareSlot || ! stored.state.isValid())
+            continue;   // the active slot is the live state itself
+
+        juce::ValueTree slotTree (compareSlotType);
+        slotTree.setProperty ("index", i, nullptr);
+        slotTree.setProperty ("key", stored.presetKey, nullptr);
+        slotTree.appendChild (stored.state.createCopy(), nullptr);
+        session.appendChild (slotTree, nullptr);
+    }
+
+    root.appendChild (session, nullptr);
+}
+
+juce::ValueTree PresetManager::extractSessionState (juce::ValueTree& root)
+{
+    auto session = root.getChildWithName (sessionType);
+    if (session.isValid())
+        root.removeChild (session, nullptr);
+    return session;
+}
+
+void PresetManager::restoreSessionState (const juce::ValueTree& session)
+{
+    std::array<CompareSlot, 2> slots;
+    int slot = 0;
+    juce::String key;
+
+    if (session.isValid())
+    {
+        key  = session.getProperty ("key").toString();
+        slot = juce::jlimit (0, 1, (int) session.getProperty ("slot", 0));
+
+        for (const auto& child : session)
+        {
+            const int index = (int) child.getProperty ("index", -1);
+            auto state = child.getChild (0).createCopy();
+            if (! child.hasType (compareSlotType) || index < 0 || index > 1 || index == slot
+                || ! state.hasType (apvts.state.getType()))
+                continue;
+
+            migrateState (state);
+            slots[(size_t) index] = { state, child.getProperty ("key").toString() };
+        }
+    }
+
+    {
+        const juce::ScopedLock sl (selectionLock);
+        compareSlots = slots;
+        activeCompareSlot = slot;
+    }
+    setCurrentPreset (key);
 }
 
 //==============================================================================

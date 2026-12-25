@@ -515,6 +515,8 @@ int main()
         check (neutralTimes[0] > 0.0f
                    && std::abs (neutralTimes[0] - 250.0f) <= 8.0f,
                "1.0x gravity reaches the first impact near 250 ms");
+        check (std::abs (neutralTimes[0] - 250.0f) < 0.05f,
+               "the first impact is interpolated inside the tick, landing on 250 ms");
         check (lowTimes[0] > neutralTimes[0] && neutralTimes[0] > highTimes[0],
                "gravity advances first impact monotonically");
         check (lowTimes[1] > lowTimes[0]
@@ -577,6 +579,76 @@ int main()
         }
         check (firstAudibleElapsed >= 500.0f && firstAudibleElapsed <= 1000.0f,
                "bounces remain silent until they enter the audible time window");
+    }
+
+    std::printf ("Sample-accurate echoes:\n");
+    {
+        // A hit can land anywhere inside a 4 ms control tick. Its first echo must
+        // still start a fixed time after it, whatever that phase: 250 ms at 1.0x
+        // Free gravity, or exactly the note value in Tempo mode.
+        constexpr double rate = 48000.0;
+        const auto firstEchoDelay = [] (int hitSample, int timingMode, int division)
+        {
+            constexpr int block = 64;
+            ParticleDelayAudioProcessor processor;
+            const auto setPlain = [&processor] (const char* id, float value)
+            {
+                auto* param = processor.apvts.getParameter (id);
+                param->setValueNotifyingHost (param->convertTo0to1 (value));
+            };
+            setPlain ("MIX", 1.0f);           // echoes only
+            setPlain ("PARTICLES", 1.0f);
+            setPlain ("SCATTER", 0.0f);
+            setPlain ("SMOOTHNESS", 0.0f);
+            setPlain ("TIMING_MODE", (float) timingMode);
+            setPlain ("TIMING_DIV", (float) division);
+            setPlain ("DELAY_MIN_MS", 1.0f);
+            processor.setPlayConfigDetails (2, 2, rate, block);
+            processor.prepareToPlay (rate, block);
+
+            juce::AudioBuffer<float> buffer (2, block);
+            juce::MidiBuffer midi;
+            const int burstLength = (int) (0.005 * rate);
+            for (int start = 0; start < (int) (0.8 * rate); start += block)
+            {
+                for (int i = 0; i < block; ++i)
+                {
+                    const int n = start + i;
+                    const float s = n >= hitSample && n < hitSample + burstLength ? 0.5f : 0.0f;
+                    buffer.setSample (0, i, s);
+                    buffer.setSample (1, i, s);
+                }
+                processor.processBlock (buffer, midi);
+                for (int i = 0; i < block; ++i)
+                    if (start + i > hitSample + burstLength && std::abs (buffer.getSample (0, i)) > 1.0e-4f)
+                        return start + i - hitSample;
+            }
+            return -1;
+        };
+
+        // Hits across one 192-sample tick: right after a tick, mid-tick, and on
+        // the sample a tick fires. The first replayed sample is silent (the
+        // attack ramp starts at zero), so audio appears one sample after the start.
+        const std::array<int, 5> hitSamples {{ 4800, 4850, 4900, 4950, 4991 }};
+        const auto spread = [&] (int timingMode, int division, int expected, const char* what)
+        {
+            int lo = std::numeric_limits<int>::max(), hi = std::numeric_limits<int>::min();
+            for (const int hit : hitSamples)
+            {
+                const int delay = firstEchoDelay (hit, timingMode, division);
+                lo = juce::jmin (lo, delay);
+                hi = juce::jmax (hi, delay);
+            }
+            check (hi - lo <= 1 && std::abs (lo - expected) <= 1, what);
+            std::printf ("    (first echo %d..%d samples after the hit, expected %d)\n", lo, hi, expected);
+        };
+
+        spread (0, 9, (int) std::round (0.250 * rate) + 1,
+                "Free 1.0x: every hit's first echo starts 250 ms later, to the sample");
+        spread (1, 4, (int) std::round (500.0 / 6.0 * 0.001 * rate) + 1,
+                "Tempo 1/16T at 120 BPM: the first echo lands on 83.33 ms, not the 4 ms grid");
+        spread (1, 9, (int) std::round (0.500 * rate) + 1,
+                "Tempo 1/4 at 120 BPM: the first echo lands on 500 ms");
     }
 
     std::printf ("Parameter compatibility:\n");
@@ -1217,16 +1289,87 @@ int main()
                    "Dub Send uses a darker feedback-forward wet path");
         }
 
+        // The current preset and its edited state live in the PresetManager.
+        auto* mixParam = processor.apvts.getParameter ("MIX");
+        const auto mixPlain = [] (ParticleDelayAudioProcessor& p)
+        {
+            return p.apvts.getRawParameterValue ("MIX")->load();
+        };
+        processor.setCurrentProgram (lush);
+        check (pm.getCurrentPresetKey() == "f:" + juce::String (lush) && pm.getCurrentPresetName() == "Lush",
+               "a factory preset becomes the current preset");
+        check (processor.getCurrentProgram() == lush, "the host program follows the current factory preset");
+        check (! pm.isCurrentPresetModified(), "a freshly loaded preset is not marked edited");
+        const float lushMix = mixParam->getValue();
+        mixParam->setValueNotifyingHost (0.9f);
+        check (pm.isCurrentPresetModified(), "moving a control marks the preset edited");
+        mixParam->setValueNotifyingHost (lushMix);
+        check (! pm.isCurrentPresetModified(), "moving it back clears the edited mark");
+        processor.getBypassParameter()->setValueNotifyingHost (1.0f);
+        check (! pm.isCurrentPresetModified(), "Bypass does not count as an edit");
+        processor.getBypassParameter()->setValueNotifyingHost (0.0f);
+
+        // A/B slots each keep their own state and preset, and both are saved
+        // with the session.
+        processor.setCurrentProgram (chaos);              // A: Chaos Cloud
+        pm.switchCompareSlot (1);
+        check (pm.getCompareSlot() == 1 && pm.getCurrentPresetName() == "Chaos Cloud"
+                   && std::abs (mixPlain (processor) - 0.65f) < 0.02f,
+               "a compare slot's first use starts as a copy of the other");
+        processor.setCurrentProgram (lush);               // B: Lush, edited
+        mixParam->setValueNotifyingHost (0.1f);
+        const float slotBMix = mixPlain (processor);
+        pm.switchCompareSlot (0);
+        check (pm.getCurrentPresetName() == "Chaos Cloud" && ! pm.isCurrentPresetModified()
+                   && std::abs (mixPlain (processor) - 0.65f) < 0.02f,
+               "switching back restores slot A and its preset");
+
+        juce::MemoryBlock session;
+        processor.getStateInformation (session);
+        {
+            ParticleDelayAudioProcessor restored;
+            auto& rpm = restored.presetManager;
+            restored.setStateInformation (session.getData(), (int) session.getSize());
+            check (rpm.getCompareSlot() == 0 && rpm.getCurrentPresetName() == "Chaos Cloud"
+                       && ! rpm.isCurrentPresetModified(),
+                   "a restored session keeps its current preset and compare slot");
+            check (! restored.apvts.state.getChildWithName ("PRESET_SESSION").isValid(),
+                   "session data stays out of the parameter state");
+            rpm.switchCompareSlot (1);
+            check (rpm.getCurrentPresetName() == "Lush" && rpm.isCurrentPresetModified()
+                       && std::abs (mixPlain (restored) - slotBMix) < 1.0e-3f,
+                   "the other compare slot, edits included, survives a session reload");
+
+            // Sessions saved before this data existed load with no preset current.
+            juce::MemoryBlock legacy;
+            if (auto xml = processor.apvts.copyState().createXml())
+                juce::AudioProcessor::copyXmlToBinary (*xml, legacy);
+            restored.setStateInformation (legacy.getData(), (int) legacy.getSize());
+            check (rpm.getCurrentPresetKey().isEmpty() && rpm.getCompareSlot() == 0,
+                   "an older session loads as Custom in slot A");
+        }
+
+        processor.resetToDefaults();
+        check (pm.getCurrentPresetKey().isEmpty(), "Init leaves no preset current");
+
         // User preset round-trip (writes to the real preset dir; cleaned up after).
         const juce::String testName = "__pd_test_preset__";
         processor.apvts.getParameter ("MIX")->setValueNotifyingHost (0.5f);
         const float savedMix = processor.apvts.getRawParameterValue ("MIX")->load();
-        check (pm.saveUserPreset (testName), "user preset saves to disk");
+        check (pm.saveUserPreset (testName) == PresetManager::SaveResult::saved, "user preset saves to disk");
+        check (pm.getCurrentPresetKey() == "u:" + testName && ! pm.isCurrentPresetModified(),
+               "a saved preset becomes the current, unedited preset");
+        check (pm.saveUserPreset (testName, false) == PresetManager::SaveResult::exists,
+               "saving over an existing name without confirming leaves it alone");
+        check (pm.saveUserPreset (testName, true) == PresetManager::SaveResult::saved,
+               "saving over it once confirmed replaces it");
 
         processor.apvts.getParameter ("MIX")->setValueNotifyingHost (0.9f);
+        check (pm.isCurrentPresetModified(), "editing after a save marks the user preset edited");
         check (pm.loadUserPreset (testName), "user preset loads from disk");
         check (std::abs (processor.apvts.getRawParameterValue ("MIX")->load() - savedMix) < 1.0e-3f,
                "user preset round-trips the parameter state");
+        check (! pm.isCurrentPresetModified(), "reloading the user preset clears the edited mark");
 
         PresetManager::presetDirectory().getChildFile (testName + ".xml").deleteFile();
         check (pm.getUserPresetNames().indexOf (testName) < 0, "test preset cleaned up");

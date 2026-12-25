@@ -14,15 +14,16 @@
     <div class="presets">
       <button class="icon-button" id="prevPreset" aria-label="Previous preset">‹</button>
       <button class="preset-name" id="presetButton" aria-haspopup="listbox" aria-expanded="false">
-        <span id="presetName">Custom</span><span class="caret" aria-hidden="true">▼</span>
+        <span class="preset-label"><span id="presetName">Custom</span><span class="modified" id="presetModified" title="Changed since this preset was loaded" hidden>edited</span></span><span class="caret" aria-hidden="true">▼</span>
       </button>
       <button class="icon-button" id="nextPreset" aria-label="Next preset">›</button>
       <div class="preset-menu" id="presetMenu" hidden>
         <div class="preset-list" id="presetList" role="listbox" aria-label="Presets"></div>
         <form class="save-row" id="saveForm">
           <input id="saveName" placeholder="Save current as…" aria-label="New preset name" maxlength="64">
-          <button type="submit">Save</button>
+          <button type="submit" id="saveButton">Save</button>
         </form>
+        <p class="save-note" id="saveNote" role="status" hidden></p>
       </div>
     </div>
 

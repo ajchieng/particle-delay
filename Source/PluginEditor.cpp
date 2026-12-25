@@ -367,8 +367,6 @@ ParticleDelayAudioProcessorEditor::ParticleDelayAudioProcessorEditor (ParticleDe
     sections[4].title = "SPACE";
     sections[4].accent = ParticlePalette::accentSpace;
 
-    compareStates[0] = proc.apvts.copyState();
-    compareStates[1] = proc.apvts.copyState();
     refreshHeaderButtonState();
 
     setSize (editorW, editorHeightFor (fieldExpanded, spaceExpanded));
@@ -697,28 +695,17 @@ void ParticleDelayAudioProcessorEditor::setSpaceExpanded (bool expanded)
     applyEditorSize();
 }
 
-void ParticleDelayAudioProcessorEditor::storeActiveCompareState()
-{
-    compareStates[(size_t) activeCompareSlot] = proc.apvts.copyState();
-}
-
 void ParticleDelayAudioProcessorEditor::switchCompareSlot (int slot)
 {
-    slot = juce::jlimit (0, 1, slot);
-    if (slot == activeCompareSlot)
-        return;
-
-    storeActiveCompareState();
-    activeCompareSlot = slot;
-
-    if (compareStates[(size_t) slot].isValid())
-        proc.apvts.replaceState (compareStates[(size_t) slot].createCopy());
-
+    // The slots live in the PresetManager, shared with the web editor and saved
+    // with the session.
+    proc.presetManager.switchCompareSlot (slot);
     refreshHeaderButtonState();
 }
 
 void ParticleDelayAudioProcessorEditor::refreshHeaderButtonState()
 {
+    const int activeCompareSlot = proc.presetManager.getCompareSlot();
     compareAButton.setToggleState (activeCompareSlot == 0, juce::dontSendNotification);
     compareBButton.setToggleState (activeCompareSlot == 1, juce::dontSendNotification);
     compareAButton.repaint();
@@ -800,10 +787,11 @@ void ParticleDelayAudioProcessorEditor::promptSaveUserPreset()
             if (result == 1)
             {
                 const auto name = w->getTextEditorContents ("name").trim();
-                if (name.isNotEmpty() && proc.presetManager.saveUserPreset (name))
+                if (name.isNotEmpty()
+                    && proc.presetManager.saveUserPreset (name) == PresetManager::SaveResult::saved)
                 {
                     refreshPresetList();
-                    const int idx = userPresetNames.indexOf (name);
+                    const int idx = userPresetNames.indexOf (PresetManager::userPresetFileName (name));
                     if (idx >= 0)
                         presetBox.setSelectedId (userPresetIdBase + idx, juce::dontSendNotification);
                 }

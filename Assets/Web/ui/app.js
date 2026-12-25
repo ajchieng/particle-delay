@@ -164,14 +164,25 @@ function refreshSyncedValues() {
 }
 
 // ---- presets, compare, bypass, help -------------------------------------------------
-let presets = { list: [], current: "", currentName: "", compare: 0 };
+// The preset selection, its "edited" state and the A/B slots live in the plugin
+// (PresetManager); every preset call returns them and "presets" events push the
+// changes the page didn't make.
+let presets = { list: [], current: "", currentName: "", modified: false, compare: 0 };
+let listSignature = "";
 
 function renderPresets(next) {
   if (!next) return;
   presets = next;
   $("#presetName").textContent = presets.currentName || "Custom";
+  $("#presetModified").hidden = !(presets.current && presets.modified);
   document.querySelectorAll(".ab button").forEach((b) =>
     b.setAttribute("aria-pressed", String(Number(b.dataset.slot) === presets.compare)));
+
+  // Rebuild the menu only when its entries or selection change, so an open menu
+  // keeps focus (and a pending delete) while the "edited" mark comes and goes.
+  const signature = presets.current + "|" + presets.list.map((p) => p.key).join(",");
+  if (signature === listSignature) return;
+  listSignature = signature;
 
   const list = $("#presetList");
   list.innerHTML = "";
@@ -181,11 +192,41 @@ function renderPresets(next) {
     for (const item of items) {
       const b = el("button", { role: "option", "aria-selected": String(item.key === presets.current), text: item.name });
       b.addEventListener("click", () => { call("loadPreset", item.key).then(renderPresets); closeMenu(); });
-      list.appendChild(b);
+      list.appendChild(item.user ? el("div", { class: "preset-row" }, [b, buildDeleteButton(item)]) : b);
     }
   };
   section("Factory", presets.list.filter((p) => !p.user));
   section("Yours", presets.list.filter((p) => p.user));
+}
+
+// Two clicks to delete: the first asks, the second moves the file to the trash.
+function buildDeleteButton(item) {
+  const button = el("button", { class: "delete", title: "Delete preset", "aria-label": "Delete " + item.name, text: "×" });
+  const disarm = () => { button.classList.remove("confirm"); button.textContent = "×"; button.setAttribute("aria-label", "Delete " + item.name); };
+  button.addEventListener("click", (e) => {
+    e.stopPropagation();
+    if (!button.classList.contains("confirm")) {
+      button.classList.add("confirm");
+      button.textContent = "Delete?";
+      button.setAttribute("aria-label", "Confirm deleting " + item.name);
+      return;
+    }
+    call("deletePreset", item.key).then((result) => {
+      renderPresets(result);
+      ($("#presetList [aria-selected='true']") || $("#presetList button") || $("#saveName")).focus();
+    });
+  });
+  button.addEventListener("blur", disarm);
+  return button;
+}
+
+// Saving over an existing preset takes a second Save, after the note says so.
+let replaceName = null;
+function setReplacePrompt(name) {
+  replaceName = name;
+  $("#saveButton").textContent = name ? "Replace" : "Save";
+  $("#saveNote").hidden = !name;
+  $("#saveNote").textContent = name ? "\u201c" + name + "\u201d already exists. Replace it?" : "";
 }
 
 function openMenu() {
@@ -195,6 +236,7 @@ function openMenu() {
   if (selected) selected.focus();
 }
 function closeMenu() {
+  setReplacePrompt(null);
   $("#presetMenu").hidden = true;
   $("#presetButton").setAttribute("aria-expanded", "false");
 }
@@ -207,11 +249,13 @@ function wireHeader() {
     e.preventDefault();
     const name = $("#saveName").value.trim();
     if (!name) { $("#saveName").focus(); return; }
-    call("savePreset", name).then((result) => {
+    call("savePreset", name, replaceName === name).then((result) => {
       renderPresets(result);
+      if (result && result.exists) { setReplacePrompt(name); return; }
       if (result && result.saved) { $("#saveName").value = ""; closeMenu(); }
     });
   });
+  $("#saveName").addEventListener("input", () => setReplacePrompt(null));
   document.addEventListener("pointerdown", (e) => {
     if (!$("#presetMenu").hidden && !e.target.closest(".presets")) closeMenu();
   });
@@ -247,6 +291,7 @@ for (const id of ["DELAY_MIN_MS", "DELAY_MAX_MS", "DELAY_MIN_SYNC", "DELAY_MAX_S
   subscribe(id, () => { strip.request(); refreshSyncedValues(); });
 
 on("param", applyParam);
+on("presets", renderPresets);
 on("frame", (frame) => {
   const particles = decodeParticles(frame.p);
   const count = Math.min(frame.n | 0, particles.length >> 2);
@@ -263,10 +308,11 @@ on("frame", (frame) => {
 });
 
 call("getState").then((state) => {
+  if (state.dropHeight !== undefined) field.setDropHeight(state.dropHeight);
   state.params.forEach(applyParam);
   renderPresets(state.presets);
   refreshSyncedValues();
-  call("log", "ready: " + state.params.length + " params, " + state.presets.list.length + " presets");
+  call("log", "ready: " + state.params.length + " params, " + state.presets.list.length + " presets, drop height " + state.dropHeight);
   const init = window.__JUCE__ && window.__JUCE__.initialisationData;
   if (init && [].concat(init.selftest)[0]) selfTest();
 });
@@ -299,6 +345,21 @@ async function selfTest() {
   const reset = await call("resetAll");
   await wait(200);
   log("init -> preset '" + reset.currentName + "', MIX " + params.get("MIX").text + ", DELAY_MAX_MS " + params.get("DELAY_MAX_MS").text);
+
+  // User presets: save, refuse a silent overwrite, replace, the pushed "edited"
+  // mark, then delete (the file goes to the trash).
+  const name = "__pd_selftest__";
+  const saved = await call("savePreset", name, false);
+  const again = await call("savePreset", name, false);
+  const replaced = await call("savePreset", name, true);
+  log("save -> saved " + saved.saved + "; again -> exists " + again.exists + "; replace -> saved " + replaced.saved + ", current " + replaced.current);
+  let pushed = null;
+  on("presets", (p) => { pushed = p; });
+  await call("setValueOnce", "MIX", 0.2);
+  await wait(300);
+  log("edit -> presets event " + (pushed ? "modified " + pushed.modified : "missing"));
+  const removed = await call("deletePreset", "u:" + name);
+  log("delete -> deleted " + removed.deleted + ", current '" + removed.current + "', still listed " + removed.list.some((p) => p.key === "u:" + name));
 
   await wait(2500);
   log("frames in 2.5 s: " + frames + ", max live particles: " + maxParticles);
