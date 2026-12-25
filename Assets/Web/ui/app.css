@@ -163,11 +163,13 @@ button { cursor: pointer; }
   grid-template-columns: repeat(4, minmax(0, 1fr));
   gap: 28px;
   border-top: 1px solid var(--rule);
-  padding-top: 12px;
+  padding-top: 10px;
   flex: 1;
   min-height: 0;
 }
-.group { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
+/* Motion is the tallest column (five sliders and the Timing row); this spacing
+   is what keeps it inside the window's bottom margin at 640 px. */
+.group { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
 .group h2 { margin: 0 0 2px; font-size: 13px; font-weight: 600; }
 
 .row { position: relative; display: flex; flex-direction: column; gap: 4px; cursor: ew-resize; touch-action: none; }
