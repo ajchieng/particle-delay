@@ -166,7 +166,6 @@ private:
     void addTimingControl();
     // Lay out 'count' knobs in a single row across 'inner', starting at knob index.
     void layoutKnobRow (juce::Rectangle<int> inner, int startIndex, int count);
-    void storeActiveCompareState();
     void switchCompareSlot (int slot);
     void refreshHeaderButtonState();
 
@@ -210,8 +209,6 @@ private:
     juce::StringArray userPresetNames;          // index aligns with combo ids >= userPresetIdBase
     static constexpr int userPresetIdBase = 1000;
     std::unique_ptr<ButtonAttachment> bypassAttachment;
-    std::array<juce::ValueTree, 2> compareStates;
-    int activeCompareSlot = 0;
 
     // Collapse state and the rects paint()/mouseDown() share.
     bool fieldExpanded { true };

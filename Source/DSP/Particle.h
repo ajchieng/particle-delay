@@ -29,8 +29,11 @@ struct Particle
 
     // Source capture and elapsed time belonging to the burst that spawned this
     // particle. Several bursts may coexist without sharing playback material.
+    // onsetSample is the host-sample position of that hit, so a bounce can be
+    // placed on the exact sample rather than on the control-tick grid.
     uint64_t sourceId = 0;
     float elapsedTicks = 0.0f;
+    double onsetSample = 0.0;
 
     bool alive = true;
 };

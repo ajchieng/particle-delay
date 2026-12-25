@@ -39,7 +39,10 @@ public:
     // Queue 'count' particles to be released from the centre over a short window.
     // Higher scatter widens both the spatial fan-out and the release window.
     // Does not spawn immediately - update() trickles them out tick by tick.
-    void triggerBurst (int count, float scatter, uint64_t sourceId = 1);
+    // onsetSample is the hit's position on the caller's sample clock; echo
+    // events report their start on the same clock.
+    void triggerBurst (int count, float scatter, uint64_t sourceId = 1,
+                       double onsetSample = 0.0);
 
     // Retire all queued and live particles belonging to a recycled capture.
     void retireSource (uint64_t sourceId);
@@ -68,6 +71,13 @@ public:
     static constexpr float defaultGravityMultiplier = 1.0f;
     static constexpr double neutralFallSeconds = 0.25;
 
+    // A burst's clock starts this many ticks after its hit. A hit lands part-way
+    // through a control tick, and the tick that sees a bounce comes after it,
+    // so the simulation runs one tick ahead: every floor crossing it reports is
+    // still in the future, and the replay waits for its exact sample instead of
+    // snapping to the 4 ms tick grid.
+    static constexpr double burstLeadTicks = 1.0;
+
     // Decay is a per-tick energy multiplier. For display, convert it to the time
     // (seconds) for a particle's energy to halve from decay alone, and back.
     static float decayHalfLifeSeconds (float decay, double controlRateHz) noexcept
@@ -82,14 +92,19 @@ public:
         return (float) std::exp (std::log (0.5) / ticks);
     }
 
-    // Per-tick gravity that makes a rest-drop from spawnHeight reach the floor in
-    // exactly 'fallSeconds'. Discrete Euler: displacement after n ticks =
-    // g*n(n+1)/2.
+    // Per-tick gravity that makes a rest-drop from dropHeight reach the floor
+    // exactly 'fallSeconds' after the hit. The drop itself starts burstLeadTicks
+    // after the hit. Discrete Euler covers g*k(k+1)/2 in k ticks, and update()
+    // interpolates the crossing inside the tick, so crossing at fraction f of
+    // tick k (k - 1 + f ticks of falling) needs g = distance / (k(k-1)/2 + f*k).
+    // A whole number of ticks (f = 1) gives the familiar 2*distance / (k(k+1)).
     static float gravityForFallTime (double fallSeconds, double controlRateHz, float dropHeight)
     {
-        const double n        = juce::jmax (1.0, std::round (fallSeconds * controlRateHz));
-        const double distance = juce::jlimit (0.0, 1.0, 1.0 - (double) dropHeight);
-        return (float) (2.0 * distance / (n * (n + 1.0)));
+        const double dropTicks = juce::jmax (0.25, fallSeconds * controlRateHz - burstLeadTicks);
+        const double k         = std::ceil (dropTicks);
+        const double f         = dropTicks - (k - 1.0);
+        const double distance  = juce::jlimit (0.0, 1.0, 1.0 - (double) dropHeight);
+        return (float) (distance / (0.5 * k * (k - 1.0) + f * k));
     }
 
     // Free-running gravity with 1.0x calibrated to a 250 ms first impact.
@@ -150,6 +165,7 @@ private:
         float scatter = 0.5f;
         double releaseTimer = 0.0;
         double elapsedTicks = 0.0;
+        double onsetSample = 0.0;
     };
 
     void releaseOne (const PendingBurst& burst);
@@ -161,8 +177,10 @@ private:
                            0.0, 1.0, minReleaseTicks, maxReleaseTicks);
     }
 
+    // crossingTicks: when the particle reached the floor, in ticks since its hit.
     void createEchoEvent (const Particle& p,
                           float impactSpeed,
+                          double crossingTicks,
                           float delayMinMs,
                           float delayMaxMs,
                           std::vector<EchoEvent>& out) const;

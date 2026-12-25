@@ -13,20 +13,30 @@
 // The plugin editor as a web page (Assets/Web/ui), hosted in a WebView.
 //
 // Bridge, page -> native (WebBrowserComponent native functions, all async):
-//   getState()                      -> { params, presets, compare }
+//   getState()                      -> { params, presets, dropHeight }
 //   beginGesture(id) / endGesture(id)
 //   setValue(id, normalised)        inside a gesture (drags)
 //   setValueOnce(id, normalised)    a complete gesture (clicks, keys)
 //   setText(id, text)               parsed by the parameter itself
 //   resetParam(id)                  back to its default
-//   loadPreset(key) / stepPreset(delta) / savePreset(name) / resetAll()
+//   loadPreset(key) / stepPreset(delta) / resetAll()
+//   savePreset(name, overwrite)     -> presets + { saved, exists }; an existing name
+//                                      is only replaced when overwrite is true
+//   deletePreset(key)               user presets only -> presets + { deleted }
 //   compare(slot)
 //   log(message)                    page errors, printed when PD_UI_LOG is set
+// Calls that touch presets return the presets object:
+//   { list: [{ key, name, user }], current, currentName, modified, compare }
 //
 // Native -> page (events):
 //   "param"   { id, value, text }   whenever a parameter changes (host automation too)
+//   "presets" (as above)            when the current preset, its modified state or
+//                                   the compare slot changes outside a page call
 //   "frame"   { p, n, level, wmin, wmax, bpm } at up to 60 Hz while anything moves;
 //             p = base64 float32 quads { x, y, energy, elapsedMs } per particle.
+//
+// Preset selection and the A/B slots belong to the processor's PresetManager,
+// so they survive closing the window and are saved with the session.
 //
 // Display text and text parsing come from the parameters themselves, so the page
 // never duplicates value formatting. Set PD_UI_DIR to serve the page from disk
@@ -65,21 +75,15 @@ private:
     juce::var stateAsVar();
     juce::var presetsAsVar();
 
-    void loadPreset (const juce::String& key);
-    void stepPreset (int delta);
-    bool savePreset (const juce::String& name);
-    void switchCompareSlot (int slot);
-
     ParticleDelayAudioProcessor& proc;
 
     std::vector<std::unique_ptr<juce::ParameterAttachment>> attachments;
     std::map<juce::String, juce::ParameterAttachment*> attachmentById;
     std::map<juce::String, juce::RangedAudioParameter*> paramById;
 
-    // Preset keys: "f:<index>" for factory, "u:<name>" for user presets.
-    juce::String currentPresetKey;
-    std::array<juce::ValueTree, 2> compareStates;
-    int activeCompareSlot = 0;
+    // What the page last heard about the preset selection (see "presets").
+    uint32_t lastPresetVersion = 0;
+    bool lastPresetModified = false;
 
     std::array<ParticleSystem::ParticleSnapshot, ParticleSystem::maxParticles> dots {};
     // Set once the page has called getState(): before that, window.__JUCE__ may not

@@ -65,23 +65,23 @@ public:
     //==========================================================================
     // Programs are the factory presets, surfaced in the host's preset menu.
     int getNumPrograms() override { return presetManager.getNumFactoryPresets(); }
-    int getCurrentProgram() override { return currentProgram; }
+    int getCurrentProgram() override { return juce::jmax (0, presetManager.getCurrentFactoryIndex()); }
     void setCurrentProgram (int index) override
     {
         if (index >= 0 && index < presetManager.getNumFactoryPresets())
-        {
-            currentProgram = index;
             presetManager.applyFactoryPreset (index);
-        }
     }
     const juce::String getProgramName (int index) override { return presetManager.getFactoryPresetName (index); }
     void changeProgramName (int, const juce::String&) override {}
 
     //==========================================================================
+    // The saved state also carries the preset selection and A/B slots (see
+    // PresetManager::writeSessionState).
     void getStateInformation (juce::MemoryBlock& destData) override;
     void setStateInformation (const void* data, int sizeInBytes) override;
 
-    // Reset every parameter to its default value (the editor's Reset button).
+    // Reset every parameter to its default value (the editor's Reset button),
+    // which leaves no preset current.
     void resetToDefaults();
 
     //==========================================================================
@@ -143,6 +143,9 @@ private:
         int currentSample = 0;
         int attackSamples = 1;
         int releaseSamples = 1;
+        // Samples to wait before the first replayed sample, so the echo starts
+        // on the exact sample its bounce reached the floor (at most ~2 ticks).
+        int startDelay = 0;
     };
 
     void triggerReplay (const EchoEvent& e, float smoothness);
@@ -166,8 +169,6 @@ private:
     WetFinisher       wetFinisher;
     TransientDetector transientDetector;
     ParticleSystem    particleSystem;
-
-    int currentProgram = 0;
 
     std::vector<EchoEvent> echoEvents;   // refilled each control tick
     static constexpr int maxReplayVoices = 256;
@@ -197,6 +198,9 @@ private:
     static constexpr double controlRateHz = 250.0;
     double samplesPerControlTick = 192.0;
     double controlAccumulator    = 0.0;
+
+    // Samples processed since prepareToPlay: the clock hits and echo starts use.
+    int64_t samplePosition = 0;
 
     static constexpr float maxDelayMs = 20000.0f;
 

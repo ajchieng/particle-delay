@@ -47,6 +47,9 @@ export class Field {
   constructor(canvas, emptyNote) {
     this.W = 904; this.H = 240;
     this.top = 10; this.floorY = this.H - 22;
+    // Particles are dropped from this height and never bounce above it, so it
+    // maps to the top of the canvas (the plugin sends the real value).
+    this.dropHeight = 0.5;
     this.ctx = setupCanvas(canvas, this.W, this.H);
     this.emptyNote = emptyNote;
 
@@ -68,6 +71,14 @@ export class Field {
     this.draw();
   }
 
+  setDropHeight(height) {
+    const next = Math.min(0.95, Math.max(0, Number(height) || 0));
+    if (next === this.dropHeight) return;
+    this.dropHeight = next;
+    this.trailCtx.clearRect(0, 0, this.W, this.H);   // old stamps used the old scale
+    this.request();
+  }
+
   update(particles, count, windowMs) {
     this.particles = particles;
     this.count = count;
@@ -80,7 +91,7 @@ export class Field {
   request() { if (!this.raf) this.raf = requestAnimationFrame(() => { this.raf = 0; this.draw(); }); }
 
   px(x) { return 4 + x * (this.W - 8); }
-  py(y) { return this.top + y * (this.floorY - this.top); }
+  py(y) { return this.top + ((y - this.dropHeight) / (1 - this.dropHeight)) * (this.floorY - this.top); }
 
   // Floor contacts: no particle ids, so a particle at the floor spawns a ring
   // unless one was just spawned within a few pixels.

@@ -265,6 +265,7 @@ void ParticleDelayAudioProcessor::prepareToPlay (double sampleRate, int samplesP
 
     samplesPerControlTick = juce::jmax (1.0, currentSampleRate / controlRateHz);
     controlAccumulator    = 0.0;
+    samplePosition        = 0;
 
     echoEvents.clear();
     echoEvents.reserve (ParticleSystem::maxParticles * 2 + 16);
@@ -347,6 +348,11 @@ void ParticleDelayAudioProcessor::triggerReplay (const EchoEvent& e, float smoot
         return;
     voice.gain = e.gain;
     voice.pan = juce::jlimit (0.0f, 1.0f, e.pan);
+    voice.startDelay = (int) juce::jlimit (0.0, 4.0 * samplesPerControlTick,
+                                           std::round (e.startSample - (double) samplePosition));
+    // Until it renders, rank a waiting voice by its gain so voice stealing
+    // does not drop an echo that is about to start.
+    voice.lastLevel = voice.gain;
 
     smoothness = juce::jlimit (0.0f, 1.0f, smoothness);
     const float attackMs = juce::jmap (smoothness, 0.25f, 5.0f);
@@ -514,7 +520,8 @@ void ParticleDelayAudioProcessor::processBlock (juce::AudioBuffer<float>& buffer
             capturedHits.finishMatureCaptures();
             const auto started = capturedHits.startCapture (captureMaxMs);
             retireSource (started.retiredSourceId);
-            particleSystem.triggerBurst ((int) particleCount, scatter, started.sourceId);
+            particleSystem.triggerBurst ((int) particleCount, scatter, started.sourceId,
+                                         (double) samplePosition);
         }
 
         // Every active recording capture receives this frame. A capture created
@@ -543,6 +550,13 @@ void ParticleDelayAudioProcessor::processBlock (juce::AudioBuffer<float>& buffer
         while (voiceIndex < activeVoiceCount)
         {
             auto& voice = activeVoices[(size_t) voiceIndex];
+            if (voice.startDelay > 0)
+            {
+                --voice.startDelay;
+                ++voiceIndex;
+                continue;
+            }
+
             float sourceL = 0.0f;
             float sourceR = 0.0f;
             int available = 0;
@@ -619,6 +633,8 @@ void ParticleDelayAudioProcessor::processBlock (juce::AudioBuffer<float>& buffer
             const float output = (inL * (1.0f - mix) + wetMono * mix) * outGain;
             buffer.setSample (0, sample, finiteOrZero (inL + active * (output - inL)));
         }
+
+        ++samplePosition;
     }
 
     inputLevel.store (inputLevelEnv, std::memory_order_relaxed);
@@ -643,7 +659,9 @@ juce::AudioProcessorEditor* ParticleDelayAudioProcessor::createEditor()
 //==============================================================================
 void ParticleDelayAudioProcessor::getStateInformation (juce::MemoryBlock& destData)
 {
-    if (auto xml = apvts.copyState().createXml())
+    auto state = apvts.copyState();
+    presetManager.writeSessionState (state);
+    if (auto xml = state.createXml())
         copyXmlToBinary (*xml, destData);
 }
 
@@ -653,9 +671,11 @@ void ParticleDelayAudioProcessor::setStateInformation (const void* data, int siz
         if (xml->hasTagName (apvts.state.getType()))
         {
             auto state = juce::ValueTree::fromXml (*xml);
+            const auto session = PresetManager::extractSessionState (state);
             PresetManager::migrateState (state);
             apvts.replaceState (state);
             PresetManager::syncParametersToState (*this, apvts);
+            presetManager.restoreSessionState (session);
         }
 }
 
@@ -665,6 +685,7 @@ void ParticleDelayAudioProcessor::resetToDefaults()
     // called from the UI button or a test. Covers every parameter type.
     for (auto* param : getParameters())
         param->setValueNotifyingHost (param->getDefaultValue());
+    presetManager.clearCurrentPreset();
 }
 
 //==============================================================================
