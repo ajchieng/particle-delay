@@ -1,4 +1,5 @@
 #include "PluginEditor.h"
+#include "BenchHooks.h"
 #include <cstdlib>
 
 namespace
@@ -303,11 +304,6 @@ ParticleDelayAudioProcessorEditor::ParticleDelayAudioProcessorEditor (ParticleDe
     if (viewMode != nullptr && juce::String (viewMode) == "none")
         particleView = std::make_unique<juce::Component>();   // benchmark baseline
     else
-   #if JUCE_WEB_BROWSER
-    if (WebParticleView::isRequested())
-        particleView = std::make_unique<WebParticleView> (p);
-    else
-   #endif
         particleView = std::make_unique<ParticleView> (p);
     addAndMakeVisible (*particleView);
     addAndMakeVisible (thresholdMeter);
@@ -377,34 +373,7 @@ ParticleDelayAudioProcessorEditor::ParticleDelayAudioProcessorEditor (ParticleDe
 
     setSize (editorW, editorHeightFor (fieldExpanded, spaceExpanded));
 
-    // SPIKE benchmark hooks. Applied here, after the standalone host has restored
-    // its saved state: PD_BENCH_PARTICLES=n sets Particles, and PD_BENCH keeps the
-    // window on top so both particle views are measured while actually visible
-    // (optionally placed with PD_WINDOW_POS=x,y).
-    if (std::getenv ("PD_BENCH") != nullptr)
-    {
-        if (const auto* n = std::getenv ("PD_BENCH_PARTICLES"))
-            if (auto* param = proc.apvts.getParameter ("PARTICLES"))
-                param->setValueNotifyingHost (param->convertTo0to1 ((float) juce::String (n).getIntValue()));
-
-        juce::Component::SafePointer<juce::Component> safeThis (this);
-        juce::Timer::callAfterDelay (300, [safeThis]
-        {
-            if (safeThis != nullptr)
-                if (auto* top = safeThis->getTopLevelComponent())
-                {
-                    // PD_WINDOW_POS=x,y places the window (for side-by-side comparisons).
-                    if (const auto* pos = std::getenv ("PD_WINDOW_POS"))
-                    {
-                        const auto xy = juce::StringArray::fromTokens (pos, ",", "");
-                        if (xy.size() == 2)
-                            top->setTopLeftPosition (xy[0].getIntValue(), xy[1].getIntValue());
-                    }
-                    top->setAlwaysOnTop (true);
-                    top->toFront (false);
-                }
-        });
-    }
+    BenchHooks::apply (*this, proc);
 }
 
 ParticleDelayAudioProcessorEditor::~ParticleDelayAudioProcessorEditor()

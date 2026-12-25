@@ -1,5 +1,6 @@
 #include "PluginProcessor.h"
 #include "PluginEditor.h"
+#include "WebEditor.h"
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -486,6 +487,10 @@ void ParticleDelayAudioProcessor::processBlock (juce::AudioBuffer<float>& buffer
         ? DelaySync::milliseconds ((int) apvts.getRawParameterValue ("DELAY_MAX_DIV")->load(), bpm)
         : apvts.getRawParameterValue ("DELAY_MAX_MS")->load();
 
+    effectiveDelayMinMs.store (delayMinMs, std::memory_order_relaxed);
+    effectiveDelayMaxMs.store (delayMaxMs, std::memory_order_relaxed);
+    lastBpm.store (bpm, std::memory_order_relaxed);
+
     const float gravity = ParticleSystem::gravityForTimingMode (
         timingMode, timingDivision, gravityAmount, bpm, controlRateHz,
         ParticleSystem::spawnHeight);
@@ -626,6 +631,11 @@ void ParticleDelayAudioProcessor::processBlock (juce::AudioBuffer<float>& buffer
 //==============================================================================
 juce::AudioProcessorEditor* ParticleDelayAudioProcessor::createEditor()
 {
+   #if JUCE_WEB_BROWSER
+    // The web editor is the default; PD_NATIVE_UI=1 opens the previous native one.
+    if (std::getenv ("PD_NATIVE_UI") == nullptr)
+        return new WebEditor (*this);
+   #endif
     return new ParticleDelayAudioProcessorEditor (*this);
 }
 

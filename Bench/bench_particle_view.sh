@@ -17,7 +17,14 @@ mem_mb() { # phys footprint in MB
 run() {
   local mode=$1 particles=$2 tag="${1}_${2}"
   local before; before=$(webkit_pids)
-  PD_PARTICLE_VIEW=$mode PD_BENCH=1 PD_BENCH_HITS=1 PD_BENCH_PARTICLES=$particles \
+  # web = the WebView editor (default); native = the previous JUCE editor;
+  # none = the native editor with an empty particle view (baseline).
+  local view=()
+  case $mode in
+    native) view=(PD_NATIVE_UI=1) ;;
+    none)   view=(PD_NATIVE_UI=1 PD_PARTICLE_VIEW=none) ;;
+  esac
+  env "${view[@]}" PD_BENCH=1 PD_BENCH_HITS=1 PD_BENCH_PARTICLES=$particles \
     "$APP" > "$OUT/$tag.log" 2>&1 &
   local pid=$!
   sleep 10

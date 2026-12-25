@@ -3,7 +3,6 @@
 #include <JuceHeader.h>
 #include "PluginProcessor.h"
 #include "ParticleLookAndFeel.h"
-#include "WebParticleView.h"
 #include <array>
 #include <vector>
 #include <memory>
@@ -198,7 +197,7 @@ private:
     juce::TextButton compareAButton { "A" };
     juce::TextButton compareBButton { "B" };
     juce::TextButton bypassButton { "BYPASS" };
-    // Native juce::Graphics view by default; WebView with PD_PARTICLE_VIEW=web (spike).
+    // Native view by default; an empty component with PD_PARTICLE_VIEW=none (benchmark baseline).
     std::unique_ptr<juce::Component> particleView;
     MeterView        thresholdMeter;
     HelpPanel        helpPanel;

@@ -15,7 +15,12 @@ juce_add_binary_data(ParticleDelayAssets
         Assets/Fonts/GeistMono-Regular.ttf
         Assets/Fonts/BarlowCondensed-Regular.ttf
         Assets/Fonts/BarlowCondensed-SemiBold.ttf
-        Assets/Web/particle_view.html)
+        Assets/Web/ui/index.html
+        Assets/Web/ui/app.css
+        Assets/Web/ui/app.js
+        Assets/Web/ui/bridge.js
+        Assets/Web/ui/field.js
+        Assets/Web/ui/controls.js)
 
 juce_add_plugin(ParticleDelay
     COMPANY_NAME            "Chieng"
@@ -30,6 +35,7 @@ juce_add_plugin(ParticleDelay
     NEEDS_MIDI_OUTPUT       FALSE
     IS_MIDI_EFFECT          FALSE
     EDITOR_WANTS_KEYBOARD_FOCUS FALSE
+    NEEDS_WEBVIEW2          TRUE        # Windows: the editor is a WebView2 page
     COPY_PLUGIN_AFTER_BUILD TRUE)       # auto-installs to ~/Library/Audio/Plug-Ins/Components
 
 juce_generate_juce_header(ParticleDelay)
@@ -39,7 +45,7 @@ target_sources(ParticleDelay PRIVATE
     Source/PluginEditor.cpp
     Source/ParticleLookAndFeel.cpp
     Source/PresetManager.cpp
-    Source/WebParticleView.cpp
+    Source/WebEditor.cpp
     Source/DSP/CapturedHit.cpp
     Source/DSP/TransientDetector.cpp
     Source/DSP/ParticleSystem.cpp

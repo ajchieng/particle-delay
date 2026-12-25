@@ -214,6 +214,9 @@ void ParticleSystem::update (float gravity,
                                       std::memory_order_relaxed);
         snapshot[(size_t) i].energy.store (particles[(size_t) i].energy,
                                            std::memory_order_relaxed);
+        snapshot[(size_t) i].elapsedMs.store (particles[(size_t) i].elapsedTicks * 1000.0f
+                                                  / (float) controlRateHz,
+                                              std::memory_order_relaxed);
     }
     snapshotCount.store (n, std::memory_order_release);
 }
@@ -257,6 +260,7 @@ int ParticleSystem::getSnapshot (ParticleSnapshot* dest, int maxOut) const
         dest[i].x = snapshot[(size_t) i].x.load (std::memory_order_relaxed);
         dest[i].y = snapshot[(size_t) i].y.load (std::memory_order_relaxed);
         dest[i].energy = snapshot[(size_t) i].energy.load (std::memory_order_relaxed);
+        dest[i].elapsedMs = snapshot[(size_t) i].elapsedMs.load (std::memory_order_relaxed);
     }
 
     return n;

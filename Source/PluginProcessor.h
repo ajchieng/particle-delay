@@ -107,6 +107,12 @@ public:
         return inputLevel.load (std::memory_order_relaxed);
     }
 
+    // The echo window actually in use (after tempo sync) and the tempo it was
+    // derived from, published each block for the editor. Lock-free.
+    float getEffectiveDelayMinMs() const noexcept { return effectiveDelayMinMs.load (std::memory_order_relaxed); }
+    float getEffectiveDelayMaxMs() const noexcept { return effectiveDelayMaxMs.load (std::memory_order_relaxed); }
+    double getLastBpm() const noexcept            { return lastBpm.load (std::memory_order_relaxed); }
+
    #if defined (PARTICLEDELAY_ENABLE_TEST_HOOKS)
     int getActiveReplayVoiceCountForTests() const noexcept
     {
@@ -181,6 +187,9 @@ private:
 
     // Decaying input peak published for the editor's threshold meter.
     std::atomic<float> inputLevel { 0.0f };
+    std::atomic<float> effectiveDelayMinMs { 60.0f };
+    std::atomic<float> effectiveDelayMaxMs { 6000.0f };
+    std::atomic<double> lastBpm { 120.0 };
     float inputLevelEnv = 0.0f;
 
     // Fixed control rate for the particle physics. Lower = slower, more spaced-out
