@@ -94,7 +94,12 @@ target_include_directories(ParticleDelay PRIVATE Source)
 target_compile_definitions(ParticleDelay PUBLIC
     JUCE_WEB_BROWSER=1
     JUCE_USE_CURL=0
-    JUCE_VST3_CAN_REPLACE_VST2=0)
+    JUCE_VST3_CAN_REPLACE_VST2=0
+    # NEEDS_WEBVIEW2 only links the loader; this macro switches JUCE to WebView2
+    # (resource provider, native functions). Without it Windows gets the legacy IE
+    # backend and the web editor does not compile. Any definition enables it, so
+    # it is set on Windows only.
+    $<$<PLATFORM_ID:Windows>:JUCE_USE_WIN_WEBVIEW2_WITH_STATIC_LINKING=1>)
 
 target_link_libraries(ParticleDelay
     PRIVATE
